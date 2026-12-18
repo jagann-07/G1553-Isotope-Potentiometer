@@ -161,6 +161,20 @@
       this.enabled = !this.enabled;
     }
 
+    adjustTarget(delta) {
+      this.targetV = clamp(Number((this.targetV + delta).toFixed(1)), 2.0, 10.5);
+      this.minV = Math.max(1.0, Number((this.targetV - 1.0).toFixed(1)));
+      this.maxV = Math.min(12.0, Number((this.targetV + 1.5).toFixed(1)));
+    }
+
+    getCalibrationStatus() {
+      if (!this.enabled) return 'OFFLINE';
+      if (this.state === MotorState.OVERLOAD) return 'OVERLOAD';
+      if (this.state === MotorState.STOPPED) return 'LOW_VOLT';
+      if (Math.abs(this.suppliedV - this.targetV) <= 0.5) return 'CALIBRATED';
+      return 'OFF_TARGET';
+    }
+
     update(dt, vout, gameState) {
       if (gameState !== GameState.PLAYING) {
         return;
@@ -261,6 +275,12 @@
       ctx.fillStyle = statusColor;
       ctx.fillRect(meterX + 3, meterY + 14, (meterW - 6) * fillRatio, 5);
 
+      // Target voltage indicator tick on meter
+      const targetRatio = clamp(this.targetV / 12.0, 0, 1);
+      const targetX = meterX + 3 + (meterW - 6) * targetRatio;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(targetX - 1, meterY + 12, 2, 9);
+
       ctx.fillStyle = '#e4f6ff';
       ctx.font = '700 9px "Cascadia Code", Consolas, monospace';
       ctx.textAlign = 'center';
@@ -270,14 +290,20 @@
         meterY + 10
       );
 
-      // Status badge
-      ctx.fillStyle = statusColor;
+      // Calibration status & warning indicator
+      const calStatus = this.getCalibrationStatus();
+      const calColor =
+        calStatus === 'CALIBRATED'
+          ? '#39ff88'
+          : calStatus === 'OVERLOAD'
+          ? '#ff3b5c'
+          : calStatus === 'OFF_TARGET' || calStatus === 'LOW_VOLT'
+          ? '#ffb020'
+          : '#7da6be';
+
+      ctx.fillStyle = calColor;
       ctx.font = '700 9px "Cascadia Code", Consolas, monospace';
-      ctx.fillText(
-        `${this.state}${this.enabled ? '' : ' (OFF)'}`,
-        cx,
-        cy - 124
-      );
+      ctx.fillText(`${this.state} // ${calStatus}`, cx, cy - 124);
 
       ctx.restore();
     }
@@ -2092,6 +2118,22 @@
         }
         if (code === 'Digit2') {
           this.motors[1].toggle();
+          return;
+        }
+        if (code === 'KeyZ') {
+          this.motors[0].adjustTarget(-0.5);
+          return;
+        }
+        if (code === 'KeyX') {
+          this.motors[0].adjustTarget(0.5);
+          return;
+        }
+        if (code === 'KeyC') {
+          this.motors[1].adjustTarget(-0.5);
+          return;
+        }
+        if (code === 'KeyV') {
+          this.motors[1].adjustTarget(0.5);
           return;
         }
       }
