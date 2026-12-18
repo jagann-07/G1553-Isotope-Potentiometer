@@ -446,16 +446,24 @@
       }
       this.timeLimit = this.getTimeLimit();
       this.remainingTime = this.timeLimit;
-      this.m1Calibrated = false;
-      this.m2Calibrated = false;
-      this.m1Hold = 0;
-      this.m2Hold = 0;
+      this.puzzleIndex = 0;
+      this.holdTime = 0;
       this.completed = false;
       this.timedOut = false;
+      this.victoryAnimTime = 0;
+      this.puzzles = [
+        { label: 'P1/3: M1 @ 4.5V±0.4V (M2 OFF - Press 2)', done: false },
+        { label: 'P2/3: M2 @ 8.0V±0.3V (M1 OFF - Press 1)', done: false },
+        { label: 'P3/3: Both ON & Reach Sync Pad (x=1100)', done: false },
+      ];
     }
 
-    update(dt, motors) {
-      if (this.completed || this.timedOut) {
+    update(dt, motors, player, vout) {
+      if (this.completed) {
+        this.victoryAnimTime += dt;
+        return { completed: false, timedOut: false };
+      }
+      if (this.timedOut) {
         return { completed: false, timedOut: false };
       }
 
@@ -465,30 +473,48 @@
         return { completed: false, timedOut: true };
       }
 
-      if (motors[0].getCalibrationStatus() === 'CALIBRATED') {
-        this.m1Hold += dt;
-        if (this.m1Hold >= 0.8) this.m1Calibrated = true;
-      } else {
-        this.m1Hold = Math.max(0, this.m1Hold - dt * 0.5);
-      }
-
-      if (motors[1].getCalibrationStatus() === 'CALIBRATED') {
-        this.m2Hold += dt;
-        if (this.m2Hold >= 0.8) this.m2Calibrated = true;
-      } else {
-        this.m2Hold = Math.max(0, this.m2Hold - dt * 0.5);
-      }
-
-      if (this.m1Calibrated && this.m2Calibrated) {
-        this.completed = true;
-        return { completed: true, timedOut: false };
+      if (this.puzzleIndex === 0) {
+        if (motors[0].enabled && !motors[1].enabled && Math.abs(vout - 4.5) <= 0.4) {
+          this.holdTime += dt;
+          if (this.holdTime >= 0.8) {
+            this.puzzles[0].done = true;
+            this.puzzleIndex = 1;
+            this.holdTime = 0;
+          }
+        } else {
+          this.holdTime = Math.max(0, this.holdTime - dt * 0.5);
+        }
+      } else if (this.puzzleIndex === 1) {
+        if (motors[1].enabled && !motors[0].enabled && Math.abs(vout - 8.0) <= 0.3) {
+          this.holdTime += dt;
+          if (this.holdTime >= 0.8) {
+            this.puzzles[1].done = true;
+            this.puzzleIndex = 2;
+            this.holdTime = 0;
+          }
+        } else {
+          this.holdTime = Math.max(0, this.holdTime - dt * 0.5);
+        }
+      } else if (this.puzzleIndex === 2 && player) {
+        const px = player.x + player.width / 2;
+        const py = player.y + player.height;
+        if (motors[0].enabled && motors[1].enabled && Math.abs(px - 1100) < 46 && Math.abs(py - 485) < 28) {
+          this.puzzles[2].done = true;
+          this.completed = true;
+          return { completed: true, timedOut: false };
+        }
       }
 
       return { completed: false, timedOut: false };
     }
 
     getProgressCount() {
-      return (this.m1Calibrated ? 1 : 0) + (this.m2Calibrated ? 1 : 0);
+      return this.puzzles.filter((p) => p.done).length;
+    }
+
+    getActiveLabel() {
+      if (this.completed) return 'LEVEL 2 COMPLETE';
+      return this.puzzles[this.puzzleIndex]?.label || '';
     }
   }
 
@@ -2151,7 +2177,7 @@
       }
       if (this.elements.nextLevelButton) {
         this.elements.nextLevelButton.addEventListener('click', () => {
-          this.startGame(2);
+          this.startGame(this.currentLevel + 1);
         });
       }
       if (this.elements.muteButton) {
@@ -2516,14 +2542,16 @@
         }
 
         if (this.currentLevel === 2) {
-          const l2Result = this.level2Challenge.update(dt, this.motors);
+          const l2Result = this.level2Challenge.update(dt, this.motors, this.player, vout);
           if (l2Result.timedOut) {
             this.setState(GameState.GAME_OVER);
             return;
           }
           if (l2Result.completed) {
             if (this.elements.levelScoreReadout) {
-              const score = 1500 + Math.round(this.level2Challenge.remainingTime * 20);
+              const timeBonus = Math.round(this.level2Challenge.remainingTime * 25);
+              const attemptBonus = Math.max(0, 300 - (this.level2Challenge.attempts - 1) * 100);
+              const score = 1500 + timeBonus + attemptBonus;
               this.elements.levelScoreReadout.textContent =
                 `LEVEL 2 COMPLETE // SCORE: ${score} // ATTEMPTS: ${this.level2Challenge.attempts}`;
             }
@@ -2673,7 +2701,7 @@
           const prog = this.level2Challenge.getProgressCount();
           ctx.fillStyle = this.level2Challenge.remainingTime <= 10 ? '#ff3b5c' : '#ff9d2e';
           ctx.fillText(
-            `L2 TIMER: ${t}s  |  ATTEMPTS: ${this.level2Challenge.attempts}  |  PROGRESS: ${prog}/2 MOTORS`,
+            `L2 TIMER: ${t}s | ATTEMPTS: ${this.level2Challenge.attempts} | ${prog}/3 | ${this.level2Challenge.getActiveLabel()}`,
             w / 2,
             22
           );
