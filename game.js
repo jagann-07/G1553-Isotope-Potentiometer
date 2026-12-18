@@ -48,6 +48,12 @@
     { x: 880, y: 485, w: 440, h: 20 },
   ]);
 
+  const LAB_PLATFORMS = Object.freeze([
+    { x: 260, y: 440, w: 320, h: 18 },
+    { x: 920, y: 400, w: 360, h: 18 },
+    { x: 1600, y: 440, w: 320, h: 18 },
+  ]);
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
   }
@@ -2004,6 +2010,164 @@
     }
   }
 
+  /**
+   * Level 3 Friction Laboratory with interconnected rooms, mechanical platforms,
+   * movable friction crate, animated machinery, and functional doors.
+   */
+  class FrictionLaboratory {
+    constructor() {
+      this.cameraX = 0;
+      this.cameraY = 0;
+      this.targetCameraX = 0;
+      this.targetCameraY = 0;
+      this.viewScale = 1;
+      this.reset();
+    }
+
+    reset() {
+      this.door1Open = 0;
+      this.door2Open = 0;
+      this.crate = { x: 820, y: WORLD.FLOOR_Y - 48, w: 48, h: 48, vx: 0 };
+      this.gateOpen = 0;
+    }
+
+    update(dt, state, player, vout) {
+      if (state !== GameState.PLAYING || !player) return;
+
+      const px = player.x + player.width / 2;
+      const smooth = 1 - Math.exp(-8 * dt);
+      this.door1Open = lerp(this.door1Open, Math.abs(px - 750) < 110 ? 1 : 0, smooth);
+      this.door2Open = lerp(this.door2Open, Math.abs(px - 1450) < 110 ? 1 : 0, smooth);
+      this.gateOpen = lerp(this.gateOpen, vout >= 6.0 ? 1 : 0, smooth);
+
+      // Movable friction crate pushed by player
+      const c = this.crate;
+      const playerBottom = player.y + player.height;
+      if (playerBottom > c.y + 4 && player.y < c.y + c.h) {
+        if (player.x + player.width > c.x && player.x < c.x + c.w) {
+          c.vx = player.vx * 0.75;
+        }
+      }
+      c.x = clamp(c.x + c.vx * dt, WORLD.LEFT_WALL_X + 20, WORLD.RIGHT_WALL_X - c.w - 20);
+      c.vx *= Math.exp(-8 * dt);
+    }
+
+    updateCamera(dt, viewWidth, viewHeight, state, gain, playerX = WORLD.CENTER_X, instant = false) {
+      const scale = clamp(viewHeight / WORLD.HEIGHT, 0.42, 1.85);
+      this.viewScale = scale;
+      const visibleWorldW = viewWidth / scale;
+      const visibleWorldH = viewHeight / scale;
+
+      if (visibleWorldW >= WORLD.WIDTH) {
+        this.targetCameraX = (WORLD.WIDTH - visibleWorldW) * 0.5;
+      } else {
+        const maxCamX = WORLD.WIDTH - visibleWorldW;
+        this.targetCameraX = clamp(playerX - visibleWorldW * 0.5, 0, maxCamX);
+      }
+
+      const baseCamY = (WORLD.HEIGHT - visibleWorldH) * 0.5;
+      this.targetCameraY = baseCamY + (state === GameState.PLAYING ? ((50 - gain) / 50) * 8 : 0);
+
+      if (instant) {
+        this.cameraX = this.targetCameraX;
+        this.cameraY = this.targetCameraY;
+      } else {
+        const smooth = 1 - Math.exp(-7 * dt);
+        this.cameraX = lerp(this.cameraX, this.targetCameraX, smooth);
+        this.cameraY = lerp(this.cameraY, this.targetCameraY, smooth);
+      }
+    }
+
+    render(ctx, viewWidth, viewHeight, state, elapsedTime, player, motors) {
+      const palette = {
+        primary: state === GameState.GAME_OVER ? '#ff3b5c' : '#00e5a3',
+        secondary: '#ffbe3b',
+      };
+
+      ctx.save();
+      ctx.scale(this.viewScale, this.viewScale);
+      ctx.translate(-this.cameraX, -this.cameraY);
+
+      // Titanium/teal lab backdrop
+      const bg = ctx.createLinearGradient(0, 0, 0, WORLD.HEIGHT);
+      bg.addColorStop(0, '#091318');
+      bg.addColorStop(0.55, '#11222b');
+      bg.addColorStop(1, '#070e12');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.HEIGHT);
+
+      // Room dividers & labels
+      const rooms = [
+        { x: 425, label: 'LAB-A // TEST BAY' },
+        { x: 1100, label: 'LAB-B // FRICTION CORE' },
+        { x: 1775, label: 'LAB-C // DYNAMO' },
+      ];
+      ctx.fillStyle = 'rgba(0, 229, 163, 0.25)';
+      ctx.font = '700 13px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      for (let i = 0; i < rooms.length; i += 1) {
+        ctx.fillText(rooms[i].label, rooms[i].x, 110);
+      }
+
+      // Floor & friction roller track
+      ctx.fillStyle = '#0e1b22';
+      ctx.fillRect(0, WORLD.FLOOR_Y, WORLD.WIDTH, WORLD.HEIGHT - WORLD.FLOOR_Y);
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(110, WORLD.FLOOR_Y);
+      ctx.lineTo(WORLD.WIDTH - 110, WORLD.FLOOR_Y);
+      ctx.stroke();
+
+      // Mechanical platforms
+      for (let i = 0; i < LAB_PLATFORMS.length; i += 1) {
+        const p = LAB_PLATFORMS[i];
+        ctx.fillStyle = '#162b36';
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.strokeStyle = palette.secondary;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(p.x, p.y, p.w, p.h);
+      }
+
+      // Functional inter-room doors
+      this.drawLabDoor(ctx, 720, WORLD.FLOOR_Y - 190, 60, 190, this.door1Open, palette);
+      this.drawLabDoor(ctx, 1420, WORLD.FLOOR_Y - 190, 60, 190, this.door2Open, palette);
+
+      // Movable friction crate
+      const c = this.crate;
+      ctx.fillStyle = '#243c4a';
+      ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.strokeStyle = palette.secondary;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(c.x, c.y, c.w, c.h);
+
+      if (motors) {
+        for (let i = 0; i < motors.length; i += 1) {
+          motors[i].render(ctx, elapsedTime);
+        }
+      }
+      if (player && state !== GameState.MENU) {
+        player.render(ctx, palette);
+      }
+
+      ctx.restore();
+    }
+
+    drawLabDoor(ctx, x, y, w, h, openAmount, palette) {
+      ctx.save();
+      ctx.fillStyle = '#0d1920';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+
+      const leafH = (h - 16) * (1 - openAmount * 0.88);
+      ctx.fillStyle = '#1a323f';
+      ctx.fillRect(x + 6, y + 8, w - 12, leafH);
+      ctx.restore();
+    }
+  }
+
   class IsotopePotentiometerApp {
     constructor() {
       this.canvas = document.getElementById('gameCanvas');
@@ -2055,11 +2219,12 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2-11 Subsystems
+      // Phase 2-13 Subsystems
       this.currentLevel = 1;
       this.sound = new SoundEngine();
       this.chamber = new CalibrationChamber();
       this.station = new DualMotorStation();
+      this.lab = new FrictionLaboratory();
       this.player = new Player();
       this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
       this.mission = new Level1Mission();
@@ -2258,7 +2423,14 @@
       this.mission.level = level;
       this.level2Challenge.reset(level === 2 && isRetry);
 
-      if (level === 2) {
+      if (level === 3) {
+        this.lab.reset();
+        this.player.y = 400 - this.player.height;
+        this.motors[0].x = 420;
+        this.motors[0].y = 440;
+        this.motors[1].x = 1760;
+        this.motors[1].y = 440;
+      } else if (level === 2) {
         this.player.y = 485 - this.player.height;
         this.motors[0].x = 450;
         this.motors[0].y = 410;
@@ -2504,7 +2676,12 @@
         const down = this.isAnyKeyPressed(['ArrowDown', 'KeyS']);
         const jump = this.isAnyKeyPressed(['ArrowUp', 'KeyW', 'Space']);
 
-        const activePlatforms = this.currentLevel === 2 ? STATION_PLATFORMS : CHAMBER_PLATFORMS;
+        const activePlatforms =
+          this.currentLevel === 3
+            ? LAB_PLATFORMS
+            : this.currentLevel === 2
+            ? STATION_PLATFORMS
+            : CHAMBER_PLATFORMS;
         this.player.update(dt, { left, right, jump }, activePlatforms);
 
         let horizontalDelta = 0;
@@ -2594,7 +2771,17 @@
         }
       }
 
-      if (this.currentLevel === 2) {
+      if (this.currentLevel === 3) {
+        this.lab.update(dt, this.state, this.player, this.potentiometer.getVout());
+        this.lab.updateCamera(
+          dt,
+          this.width,
+          this.height,
+          this.state,
+          this.gain,
+          this.player.x + this.player.width / 2
+        );
+      } else if (this.currentLevel === 2) {
         this.station.update(dt, this.state, this.player);
         this.station.updateCamera(
           dt,
@@ -2630,7 +2817,17 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      if (this.currentLevel === 2) {
+      if (this.currentLevel === 3) {
+        this.lab.render(
+          ctx,
+          w,
+          h,
+          this.state,
+          this.elapsedTime,
+          this.player,
+          this.motors
+        );
+      } else if (this.currentLevel === 2) {
         this.station.render(
           ctx,
           w,
