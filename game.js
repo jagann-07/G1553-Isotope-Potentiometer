@@ -1509,8 +1509,9 @@
       ctx.fillText('0kΩ GND', gndX - 18, gndY + 20);
       ctx.fillText('10kΩ +12V', vinX + 20, vinY + 20);
 
-      // Calibrated resistance scale tick marks
+      // Calibrated resistance scale tick marks & labels (0kΩ, 2.5kΩ, 5kΩ, 7.5kΩ, 10kΩ)
       const tickCount = 20;
+      const scaleLabels = { 0: '0k', 5: '2.5k', 10: '5k', 15: '7.5k', 20: '10k' };
       for (let i = 0; i <= tickCount; i += 1) {
         const tickRatio = i / tickCount;
         const angle = startAngle + totalSpan * tickRatio;
@@ -1525,6 +1526,15 @@
         ctx.moveTo(Math.cos(angle) * innerR, Math.sin(angle) * innerR);
         ctx.lineTo(Math.cos(angle) * outerR, Math.sin(angle) * outerR);
         ctx.stroke();
+
+        if (scaleLabels[i]) {
+          const labelR = radius + 22;
+          ctx.fillStyle = tickRatio <= valueRatio ? '#e4f6ff' : '#7da6be';
+          ctx.font = '700 9px "Cascadia Code", Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(scaleLabels[i], Math.cos(angle) * labelR, Math.sin(angle) * labelR);
+        }
       }
 
       // Inner Isotope Core Ring responding to Gain
@@ -1584,7 +1594,11 @@
 
       ctx.fillStyle = palette.secondary;
       ctx.font = '600 11px "Cascadia Code", Consolas, monospace';
-      ctx.fillText(`R1:${r1k}kΩ  R2:${r2k}kΩ`, 0, radius * 0.80);
+      ctx.fillText(
+        `WIPER ${(valueRatio * 100).toFixed(1)}%  |  R1:${r1k}kΩ  R2:${r2k}kΩ`,
+        0,
+        radius * 0.80
+      );
 
       ctx.fillStyle = '#7da6be';
       ctx.font = '600 10px "Cascadia Code", Consolas, monospace';
@@ -2259,14 +2273,20 @@
         if (up) verticalDelta += 1;
         if (down) verticalDelta -= 1;
 
-        const wiperLeft = this.isAnyKeyPressed(['KeyQ', 'BracketLeft']);
-        const wiperRight = this.isAnyKeyPressed(['KeyE', 'BracketRight']);
+        const fineMode = this.isAnyKeyPressed(['ShiftLeft', 'ShiftRight']);
+        const wiperSpeed = fineMode ? 0.08 : 0.45;
+        const wiperLeft =
+          this.isAnyKeyPressed(['KeyQ', 'BracketLeft']) ||
+          (fineMode && this.isAnyKeyPressed(['ArrowLeft']));
+        const wiperRight =
+          this.isAnyKeyPressed(['KeyE', 'BracketRight']) ||
+          (fineMode && this.isAnyKeyPressed(['ArrowRight']));
 
         if (wiperLeft) {
-          this.potentiometer.nudge(-0.45 * dt);
+          this.potentiometer.nudge(-wiperSpeed * dt);
         }
         if (wiperRight) {
-          this.potentiometer.nudge(0.45 * dt);
+          this.potentiometer.nudge(wiperSpeed * dt);
         }
 
         this.potentiometer.update(dt);
