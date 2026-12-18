@@ -310,6 +310,73 @@
   }
 
   /**
+   * Level 2 Dual Motor Calibration Challenge with countdown timer,
+   * difficulty-based time limits, attempts tracking, and success/timeout detection.
+   */
+  class Level2Challenge {
+    constructor() {
+      this.attempts = 1;
+      this.difficulty = 'STANDARD';
+      this.reset(false);
+    }
+
+    getTimeLimit() {
+      return this.difficulty === 'HARD' ? 30 : 45;
+    }
+
+    reset(incrementAttempt = false) {
+      if (incrementAttempt) {
+        this.attempts += 1;
+      }
+      this.timeLimit = this.getTimeLimit();
+      this.remainingTime = this.timeLimit;
+      this.m1Calibrated = false;
+      this.m2Calibrated = false;
+      this.m1Hold = 0;
+      this.m2Hold = 0;
+      this.completed = false;
+      this.timedOut = false;
+    }
+
+    update(dt, motors) {
+      if (this.completed || this.timedOut) {
+        return { completed: false, timedOut: false };
+      }
+
+      this.remainingTime = Math.max(0, this.remainingTime - dt);
+      if (this.remainingTime <= 0) {
+        this.timedOut = true;
+        return { completed: false, timedOut: true };
+      }
+
+      if (motors[0].getCalibrationStatus() === 'CALIBRATED') {
+        this.m1Hold += dt;
+        if (this.m1Hold >= 0.8) this.m1Calibrated = true;
+      } else {
+        this.m1Hold = Math.max(0, this.m1Hold - dt * 0.5);
+      }
+
+      if (motors[1].getCalibrationStatus() === 'CALIBRATED') {
+        this.m2Hold += dt;
+        if (this.m2Hold >= 0.8) this.m2Calibrated = true;
+      } else {
+        this.m2Hold = Math.max(0, this.m2Hold - dt * 0.5);
+      }
+
+      if (this.m1Calibrated && this.m2Calibrated) {
+        this.completed = true;
+        return { completed: true, timedOut: false };
+      }
+
+      return { completed: false, timedOut: false };
+    }
+
+    getProgressCount() {
+      return (this.m1Calibrated ? 1 : 0) + (this.m2Calibrated ? 1 : 0);
+    }
+  }
+
+  /**
    * Level 1 Calibration Mission: guided objectives, interactive checkpoints,
    * score calculation, and completion celebration animation.
    */
@@ -1844,13 +1911,14 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Motors, Phase 6 Mission, Phase 7 Station
+      // Phase 2-10 Subsystems
       this.currentLevel = 1;
       this.chamber = new CalibrationChamber();
       this.station = new DualMotorStation();
       this.player = new Player();
       this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
       this.mission = new Level1Mission();
+      this.level2Challenge = new Level2Challenge();
       this.motors = [
         new ElectricMotor({
           id: 'M1',
@@ -1950,7 +2018,9 @@
         });
       }
       if (this.elements.restartButton) {
-        this.elements.restartButton.addEventListener('click', () => this.startGame());
+        this.elements.restartButton.addEventListener('click', () => {
+          this.startGame(this.currentLevel, true);
+        });
       }
       if (this.elements.gameOverMenuButton) {
         this.elements.gameOverMenuButton.addEventListener('click', () => {
@@ -2016,7 +2086,7 @@
       this.syncUI();
     }
 
-    startGame(level = 1) {
+    startGame(level = 1, isRetry = false) {
       this.currentLevel = level;
       this.potential = 50;
       this.gain = 50;
@@ -2025,6 +2095,7 @@
       this.potentiometer.reset();
       this.mission.reset();
       this.mission.level = level;
+      this.level2Challenge.reset(level === 2 && isRetry);
 
       if (level === 2) {
         this.player.y = 485 - this.player.height;
@@ -2297,19 +2368,36 @@
           this.motors[i].update(dt, vout, this.state);
         }
 
-        const justCompleted = this.mission.update(
-          dt,
-          this.player,
-          this.potentiometer,
-          this.motors,
-          this.sessionTime
-        );
-        if (justCompleted) {
-          if (this.elements.levelScoreReadout) {
-            this.elements.levelScoreReadout.textContent =
-              `SCORE: ${this.mission.score} // TIME: ${this.sessionTime.toFixed(1)}s`;
+        if (this.currentLevel === 2) {
+          const l2Result = this.level2Challenge.update(dt, this.motors);
+          if (l2Result.timedOut) {
+            this.setState(GameState.GAME_OVER);
+            return;
           }
-          this.syncUI();
+          if (l2Result.completed) {
+            if (this.elements.levelScoreReadout) {
+              const score = 1500 + Math.round(this.level2Challenge.remainingTime * 20);
+              this.elements.levelScoreReadout.textContent =
+                `LEVEL 2 COMPLETE // SCORE: ${score} // ATTEMPTS: ${this.level2Challenge.attempts}`;
+            }
+            this.mission.completed = true;
+            this.syncUI();
+          }
+        } else {
+          const justCompleted = this.mission.update(
+            dt,
+            this.player,
+            this.potentiometer,
+            this.motors,
+            this.sessionTime
+          );
+          if (justCompleted) {
+            if (this.elements.levelScoreReadout) {
+              this.elements.levelScoreReadout.textContent =
+                `SCORE: ${this.mission.score} // TIME: ${this.sessionTime.toFixed(1)}s`;
+            }
+            this.syncUI();
+          }
         }
 
         if (verticalDelta !== 0) {
@@ -2431,8 +2519,19 @@
 
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#39ff88';
-        ctx.fillText(this.mission.getActiveObjectiveText(), w / 2, 22);
+        if (this.currentLevel === 2) {
+          const t = this.level2Challenge.remainingTime.toFixed(1);
+          const prog = this.level2Challenge.getProgressCount();
+          ctx.fillStyle = this.level2Challenge.remainingTime <= 10 ? '#ff3b5c' : '#ff9d2e';
+          ctx.fillText(
+            `L2 TIMER: ${t}s  |  ATTEMPTS: ${this.level2Challenge.attempts}  |  PROGRESS: ${prog}/2 MOTORS`,
+            w / 2,
+            22
+          );
+        } else {
+          ctx.fillStyle = '#39ff88';
+          ctx.fillText(this.mission.getActiveObjectiveText(), w / 2, 22);
+        }
 
         ctx.fillStyle = 'rgba(0, 240, 255, 0.8)';
         ctx.fillText(
