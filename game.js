@@ -57,6 +57,122 @@
   }
 
   /**
+   * Web Audio API synthesizer for sci-fi sound effects, ambient background music,
+   * volume control, and mute toggling.
+   */
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.masterGain = null;
+      this.musicOsc = null;
+      this.musicGain = null;
+      this.volume = 0.5;
+      this.muted = false;
+      this.lastTickTime = 0;
+    }
+
+    ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return false;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.muted ? 0 : this.volume;
+        this.masterGain.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return true;
+    }
+
+    setVolume(val) {
+      this.volume = clamp(val, 0, 1);
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(
+          this.muted ? 0 : this.volume,
+          this.ctx.currentTime,
+          0.02
+        );
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      this.setVolume(this.volume);
+      return this.muted;
+    }
+
+    playTone(freq, duration, type = 'sine', gainVal = 0.15) {
+      if (this.muted || !this.ensureContext()) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + duration);
+    }
+
+    playPotentiometerTick() {
+      if (this.muted || !this.ensureContext()) return;
+      const now = this.ctx.currentTime;
+      if (now - this.lastTickTime < 0.06) return;
+      this.lastTickTime = now;
+      this.playTone(680, 0.04, 'triangle', 0.06);
+    }
+
+    playMotorToggle(enabled) {
+      this.playTone(enabled ? 320 : 180, 0.16, 'sawtooth', 0.1);
+    }
+
+    playVoltageAlert(isCorrect) {
+      if (isCorrect) {
+        this.playTone(587.33, 0.18, 'sine', 0.12);
+      } else {
+        this.playTone(150, 0.2, 'sawtooth', 0.1);
+      }
+    }
+
+    playCompletionFanfare() {
+      if (this.muted || !this.ensureContext()) return;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+        setTimeout(() => this.playTone(freq, 0.25, 'sine', 0.14), idx * 90);
+      });
+    }
+
+    startMusic() {
+      if (!this.ensureContext() || this.musicOsc) return;
+      const now = this.ctx.currentTime;
+      this.musicOsc = this.ctx.createOscillator();
+      this.musicGain = this.ctx.createGain();
+      this.musicOsc.type = 'sine';
+      this.musicOsc.frequency.setValueAtTime(65.41, now);
+      this.musicGain.gain.setValueAtTime(0.045, now);
+      this.musicOsc.connect(this.musicGain);
+      this.musicGain.connect(this.masterGain);
+      this.musicOsc.start(now);
+    }
+
+    stopMusic() {
+      if (this.musicOsc) {
+        try {
+          this.musicOsc.stop();
+          this.musicOsc.disconnect();
+        } catch {
+          // ignore already stopped
+        }
+        this.musicOsc = null;
+        this.musicGain = null;
+      }
+    }
+  }
+
+  /**
    * Interactive Half-Life Potentiometer with resistor track, scale, draggable wiper,
    * and real-time voltage division: Vout = Vin * (R2 / (R1 + R2)).
    */
@@ -1892,6 +2008,8 @@
         levelScoreReadout: document.getElementById('levelScoreReadout'),
         nextLevelButton: document.getElementById('nextLevelButton'),
         levelRestartButton: document.getElementById('levelRestartButton'),
+        muteButton: document.getElementById('muteButton'),
+        volumeSlider: document.getElementById('volumeSlider'),
       };
 
       // Viewport metrics (CSS pixels)
@@ -1911,8 +2029,9 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2-10 Subsystems
+      // Phase 2-11 Subsystems
       this.currentLevel = 1;
+      this.sound = new SoundEngine();
       this.chamber = new CalibrationChamber();
       this.station = new DualMotorStation();
       this.player = new Player();
@@ -2035,6 +2154,17 @@
           this.startGame(2);
         });
       }
+      if (this.elements.muteButton) {
+        this.elements.muteButton.addEventListener('click', () => {
+          const muted = this.sound.toggleMute();
+          this.elements.muteButton.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
+        });
+      }
+      if (this.elements.volumeSlider) {
+        this.elements.volumeSlider.addEventListener('input', (e) => {
+          this.sound.setVolume(Number(e.target.value) / 100);
+        });
+      }
     }
 
     /**
@@ -2083,6 +2213,11 @@
 
       this.state = nextState;
       this.pressedKeys.clear();
+      if (nextState === GameState.PLAYING) {
+        this.sound.startMusic();
+      } else {
+        this.sound.stopMusic();
+      }
       this.syncUI();
     }
 
@@ -2197,12 +2332,21 @@
       }
 
       if (this.state === GameState.PLAYING && !event.repeat) {
+        if (code === 'KeyM') {
+          const muted = this.sound.toggleMute();
+          if (this.elements.muteButton) {
+            this.elements.muteButton.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
+          }
+          return;
+        }
         if (code === 'Digit1') {
           this.motors[0].toggle();
+          this.sound.playMotorToggle(this.motors[0].enabled);
           return;
         }
         if (code === 'Digit2') {
           this.motors[1].toggle();
+          this.sound.playMotorToggle(this.motors[1].enabled);
           return;
         }
         if (code === 'KeyZ') {
@@ -2253,6 +2397,7 @@
       if (!this.potentiometer.isDragging || this.state !== GameState.PLAYING) return;
       const worldPt = this.clientToWorld(event.clientX, event.clientY);
       this.potentiometer.setFromWorldPoint(worldPt.x, worldPt.y);
+      this.sound.playPotentiometerTick();
     }
 
     onPointerUp() {
@@ -2355,9 +2500,11 @@
 
         if (wiperLeft) {
           this.potentiometer.nudge(-wiperSpeed * dt);
+          this.sound.playPotentiometerTick();
         }
         if (wiperRight) {
           this.potentiometer.nudge(wiperSpeed * dt);
+          this.sound.playPotentiometerTick();
         }
 
         this.potentiometer.update(dt);
@@ -2381,6 +2528,7 @@
                 `LEVEL 2 COMPLETE // SCORE: ${score} // ATTEMPTS: ${this.level2Challenge.attempts}`;
             }
             this.mission.completed = true;
+            this.sound.playCompletionFanfare();
             this.syncUI();
           }
         } else {
@@ -2396,6 +2544,7 @@
               this.elements.levelScoreReadout.textContent =
                 `SCORE: ${this.mission.score} // TIME: ${this.sessionTime.toFixed(1)}s`;
             }
+            this.sound.playCompletionFanfare();
             this.syncUI();
           }
         }
