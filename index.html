@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G1553: Isotope Potentiometer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="sci-shell">
+    <header class="hud-header" aria-label="System Telemetry Bar">
+      <div class="hud-brand">
+        <span class="hud-code">G1553</span>
+        <span class="hud-divider" aria-hidden="true">//</span>
+        <h1 class="hud-title">ISOTOPE POTENTIOMETER</h1>
+      </div>
+
+      <div class="hud-status-group">
+        <div class="hud-telemetry">
+          <span class="telemetry-label">SIGNAL</span>
+          <span id="telemetryValue" class="telemetry-value">50.0%</span>
+        </div>
+        <div class="hud-state">
+          <span class="state-dot" id="stateDot" aria-hidden="true"></span>
+          <span class="state-label">STATE:</span>
+          <span id="stateBadge" class="state-badge">MENU</span>
+        </div>
+      </div>
+    </header>
+
+    <main id="canvasContainer" class="canvas-stage">
+      <canvas
+        id="gameCanvas"
+        aria-label="G1553 Isotope Potentiometer Game Canvas"
+      ></canvas>
+
+      <!-- Subtle sci-fi corner brackets -->
+      <div class="hud-corner corner-tl" aria-hidden="true"></div>
+      <div class="hud-corner corner-tr" aria-hidden="true"></div>
+      <div class="hud-corner corner-bl" aria-hidden="true"></div>
+      <div class="hud-corner corner-br" aria-hidden="true"></div>
+
+      <!-- State Overlays -->
+      <div id="uiOverlay" class="ui-overlay">
+        <!-- MENU STATE -->
+        <section
+          id="menuScreen"
+          class="state-panel is-active"
+          aria-labelledby="menuHeading"
+        >
+          <p class="panel-kicker">UNIT G1553 // CONTAINMENT CONSOLE</p>
+          <h2 id="menuHeading" class="panel-title">ISOTOPE POTENTIOMETER</h2>
+          <p class="panel-subtitle">
+            Initialize reactor calibration interface and engage manual control loop.
+          </p>
+
+          <div class="controls-grid" aria-label="Keyboard Controls">
+            <div class="control-item">
+              <span class="keycap">A</span><span class="keycap">D</span>
+              <span class="keycap">&larr;</span><span class="keycap">&rarr;</span>
+              <span class="control-desc">Adjust Potential</span>
+            </div>
+            <div class="control-item">
+              <span class="keycap">W</span><span class="keycap">S</span>
+              <span class="keycap">&uarr;</span><span class="keycap">&darr;</span>
+              <span class="control-desc">Tune Gain</span>
+            </div>
+            <div class="control-item">
+              <span class="keycap">P</span><span class="keycap">ESC</span>
+              <span class="control-desc">Pause / Resume</span>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button id="startButton" class="sci-btn sci-btn-primary" type="button">
+              START
+            </button>
+          </div>
+        </section>
+
+        <!-- PAUSED STATE -->
+        <section
+          id="pauseScreen"
+          class="state-panel"
+          aria-labelledby="pauseHeading"
+          hidden
+        >
+          <p class="panel-kicker">SYSTEM INTERRUPT</p>
+          <h2 id="pauseHeading" class="panel-title">PAUSED</h2>
+          <p class="panel-subtitle">
+            Potentiometer loop suspended. Resume operations or terminate session.
+          </p>
+
+          <div class="panel-actions">
+            <button id="resumeButton" class="sci-btn sci-btn-primary" type="button">
+              RESUME
+            </button>
+            <button id="endSessionButton" class="sci-btn sci-btn-danger" type="button">
+              END SESSION
+            </button>
+            <button id="pauseMenuButton" class="sci-btn sci-btn-secondary" type="button">
+              MAIN MENU
+            </button>
+          </div>
+        </section>
+
+        <!-- GAME_OVER STATE -->
+        <section
+          id="gameOverScreen"
+          class="state-panel state-panel-alert"
+          aria-labelledby="gameOverHeading"
+          hidden
+        >
+          <p class="panel-kicker">SESSION TERMINATED</p>
+          <h2 id="gameOverHeading" class="panel-title">GAME OVER</h2>
+          <p class="panel-subtitle">
+            Isotope calibration cycle concluded. Re-initialize interface to continue.
+          </p>
+
+          <div class="panel-actions">
+            <button id="restartButton" class="sci-btn sci-btn-primary" type="button">
+              RESTART
+            </button>
+            <button id="gameOverMenuButton" class="sci-btn sci-btn-secondary" type="button">
+              MAIN MENU
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="hud-footer" aria-label="Interface Footer">
+      <span class="footer-item">INPUT: <strong id="activeInputReadout">IDLE</strong></span>
+      <span class="footer-item">CANVAS: <strong id="canvasSizeReadout">0 &times; 0</strong></span>
+      <span class="footer-item footer-hint">PRESS P OR ESC TO PAUSE WHILE PLAYING</span>
+    </footer>
+  </div>
+
+  <script src="game.js" defer></script>
+</body>
+</html>
