@@ -42,6 +42,12 @@
     { x: 940, y: 536, w: 320, h: 30 },
   ]);
 
+  const STATION_PLATFORMS = Object.freeze([
+    { x: 240, y: 410, w: 420, h: 20 },
+    { x: 1540, y: 410, w: 420, h: 20 },
+    { x: 880, y: 485, w: 440, h: 20 },
+  ]);
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
   }
@@ -415,7 +421,7 @@
       this.animState = 'idle';
     }
 
-    update(dt, input) {
+    update(dt, input, platforms = CHAMBER_PLATFORMS) {
       const accel = this.grounded ? 2200 : 1450;
       const maxSpeed = 340;
       const friction = this.grounded ? 1900 : 350;
@@ -466,8 +472,8 @@
 
       // One-way top-surface platform collision when falling
       if (this.vy >= 0) {
-        for (let i = 0; i < CHAMBER_PLATFORMS.length; i += 1) {
-          const p = CHAMBER_PLATFORMS[i];
+        for (let i = 0; i < platforms.length; i += 1) {
+          const p = platforms[i];
           const overlapsX = this.x + this.width > p.x + 2 && this.x < p.x + p.w - 2;
           if (overlapsX && prevBottom <= p.y + 4 && nextBottom >= p.y) {
             this.y = p.y - this.height;
@@ -1593,6 +1599,162 @@
     }
   }
 
+  /**
+   * Level 2 Dual Motor Station environment with industrial machinery,
+   * two motor platforms, electrical busbars, control panels, and interactive doors.
+   */
+  class DualMotorStation {
+    constructor() {
+      this.cameraX = 0;
+      this.cameraY = 0;
+      this.targetCameraX = 0;
+      this.targetCameraY = 0;
+      this.viewScale = 1;
+      this.leftDoorOpen = 0;
+      this.rightDoorOpen = 0;
+    }
+
+    update(dt, state, player) {
+      if (state !== GameState.PLAYING || !player) return;
+      const px = player.x + player.width / 2;
+      const leftTarget = Math.abs(px - 158) < 120 ? 1 : 0;
+      const rightTarget = Math.abs(px - 2042) < 120 ? 1 : 0;
+      const smooth = 1 - Math.exp(-8 * dt);
+      this.leftDoorOpen = lerp(this.leftDoorOpen, leftTarget, smooth);
+      this.rightDoorOpen = lerp(this.rightDoorOpen, rightTarget, smooth);
+    }
+
+    updateCamera(dt, viewWidth, viewHeight, state, gain, elapsedTime, playerX = WORLD.CENTER_X, instant = false) {
+      const scale = clamp(viewHeight / WORLD.HEIGHT, 0.42, 1.85);
+      this.viewScale = scale;
+      const visibleWorldW = viewWidth / scale;
+      const visibleWorldH = viewHeight / scale;
+
+      if (visibleWorldW >= WORLD.WIDTH) {
+        this.targetCameraX = (WORLD.WIDTH - visibleWorldW) * 0.5;
+      } else {
+        const maxCamX = WORLD.WIDTH - visibleWorldW;
+        this.targetCameraX = clamp(playerX - visibleWorldW * 0.5, 0, maxCamX);
+      }
+
+      const baseCamY = (WORLD.HEIGHT - visibleWorldH) * 0.5;
+      this.targetCameraY = baseCamY + (state === GameState.PLAYING ? ((50 - gain) / 50) * 8 : 0);
+
+      if (instant) {
+        this.cameraX = this.targetCameraX;
+        this.cameraY = this.targetCameraY;
+      } else {
+        const smooth = 1 - Math.exp(-7 * dt);
+        this.cameraX = lerp(this.cameraX, this.targetCameraX, smooth);
+        this.cameraY = lerp(this.cameraY, this.targetCameraY, smooth);
+      }
+    }
+
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player, potentiometer, motors) {
+      const palette = {
+        primary: state === GameState.GAME_OVER ? '#ff3b5c' : '#ff9d2e',
+        secondary: '#b46cff',
+        glowRgb: state === GameState.GAME_OVER ? '255, 59, 92' : '255, 157, 46',
+      };
+
+      ctx.save();
+      ctx.scale(this.viewScale, this.viewScale);
+      ctx.translate(-this.cameraX, -this.cameraY);
+
+      // Industrial dark slate backdrop
+      const bg = ctx.createLinearGradient(0, 0, 0, WORLD.HEIGHT);
+      bg.addColorStop(0, '#0c0b14');
+      bg.addColorStop(0.55, '#151324');
+      bg.addColorStop(1, '#080910');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.HEIGHT);
+
+      // Rotating background industrial turbines
+      const turbineXs = [450, 1100, 1750];
+      for (let i = 0; i < turbineXs.length; i += 1) {
+        ctx.save();
+        ctx.translate(turbineXs[i], 250);
+        ctx.rotate(elapsedTime * (i % 2 === 0 ? 0.6 : -0.6));
+        ctx.strokeStyle = 'rgba(180, 108, 255, 0.14)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 96, 0, Math.PI * 2);
+        for (let b = 0; b < 6; b += 1) {
+          const a = (b * Math.PI) / 3;
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * 92, Math.sin(a) * 92);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Floor
+      ctx.fillStyle = '#121320';
+      ctx.fillRect(0, WORLD.FLOOR_Y, WORLD.WIDTH, WORLD.HEIGHT - WORLD.FLOOR_Y);
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(110, WORLD.FLOOR_Y);
+      ctx.lineTo(WORLD.WIDTH - 110, WORLD.FLOOR_Y);
+      ctx.stroke();
+
+      // Overhead electrical busbar connecting Central Console to both Motor Platforms
+      ctx.strokeStyle = 'rgba(255, 157, 46, 0.45)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(450, 410);
+      ctx.lineTo(450, 130);
+      ctx.lineTo(1750, 130);
+      ctx.lineTo(1750, 410);
+      ctx.stroke();
+
+      // Motor Platforms & Central Catwalk
+      for (let i = 0; i < STATION_PLATFORMS.length; i += 1) {
+        const p = STATION_PLATFORMS[i];
+        ctx.fillStyle = '#1b1a2e';
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.strokeStyle = palette.primary;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(p.x, p.y, p.w, p.h);
+      }
+
+      // Interactive Sector Doors
+      this.drawInteractiveDoor(ctx, 110, WORLD.FLOOR_Y - 200, 92, 200, this.leftDoorOpen, 'SEC-A', palette);
+      this.drawInteractiveDoor(ctx, WORLD.WIDTH - 202, WORLD.FLOOR_Y - 200, 92, 200, this.rightDoorOpen, 'SEC-B', palette);
+
+      // Potentiometer Console & Twin Motors
+      if (motors) {
+        for (let i = 0; i < motors.length; i += 1) {
+          motors[i].render(ctx, elapsedTime);
+        }
+      }
+      if (player && state !== GameState.MENU) {
+        player.render(ctx, palette);
+      }
+
+      ctx.restore();
+    }
+
+    drawInteractiveDoor(ctx, x, y, w, h, openAmount, label, palette) {
+      ctx.save();
+      ctx.fillStyle = '#141322';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = palette.secondary;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+
+      const leafH = (h - 20) * (1 - openAmount * 0.85);
+      ctx.fillStyle = '#23203b';
+      ctx.fillRect(x + 8, y + 12, w - 16, leafH);
+
+      ctx.fillStyle = openAmount > 0.4 ? '#39ff88' : palette.primary;
+      ctx.font = '700 10px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + w / 2, y - 8);
+      ctx.restore();
+    }
+  }
+
   class IsotopePotentiometerApp {
     constructor() {
       this.canvas = document.getElementById('gameCanvas');
@@ -1642,8 +1804,10 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Motors, Phase 6 Mission
+      // Phase 2 Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Motors, Phase 6 Mission, Phase 7 Station
+      this.currentLevel = 1;
       this.chamber = new CalibrationChamber();
+      this.station = new DualMotorStation();
       this.player = new Player();
       this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
       this.mission = new Level1Mission();
@@ -1758,9 +1922,7 @@
       }
       if (this.elements.nextLevelButton) {
         this.elements.nextLevelButton.addEventListener('click', () => {
-          const nextLvl = this.mission.level + 1;
-          this.startGame();
-          this.mission.level = nextLvl;
+          this.startGame(2);
         });
       }
     }
@@ -1814,13 +1976,29 @@
       this.syncUI();
     }
 
-    startGame() {
+    startGame(level = 1) {
+      this.currentLevel = level;
       this.potential = 50;
       this.gain = 50;
       this.sessionTime = 0;
       this.player.reset();
       this.potentiometer.reset();
       this.mission.reset();
+      this.mission.level = level;
+
+      if (level === 2) {
+        this.player.y = 485 - this.player.height;
+        this.motors[0].x = 450;
+        this.motors[0].y = 410;
+        this.motors[1].x = 1750;
+        this.motors[1].y = 410;
+      } else {
+        this.motors[0].x = 615;
+        this.motors[0].y = WORLD.FLOOR_Y;
+        this.motors[1].x = 1585;
+        this.motors[1].y = WORLD.FLOOR_Y;
+      }
+
       for (let i = 0; i < this.motors.length; i += 1) {
         this.motors[i].reset();
       }
@@ -2028,7 +2206,8 @@
         const down = this.isAnyKeyPressed(['ArrowDown', 'KeyS']);
         const jump = this.isAnyKeyPressed(['ArrowUp', 'KeyW', 'Space']);
 
-        this.player.update(dt, { left, right, jump });
+        const activePlatforms = this.currentLevel === 2 ? STATION_PLATFORMS : CHAMBER_PLATFORMS;
+        this.player.update(dt, { left, right, jump }, activePlatforms);
 
         let horizontalDelta = 0;
         if (left) horizontalDelta -= 1;
@@ -2088,17 +2267,30 @@
         }
       }
 
-      this.chamber.update(dt, this.state, this.potential, this.gain, this.elapsedTime);
-      this.chamber.updateCamera(
-        dt,
-        this.width,
-        this.height,
-        this.state,
-        this.potential,
-        this.gain,
-        this.elapsedTime,
-        this.player.x + this.player.width / 2
-      );
+      if (this.currentLevel === 2) {
+        this.station.update(dt, this.state, this.player);
+        this.station.updateCamera(
+          dt,
+          this.width,
+          this.height,
+          this.state,
+          this.gain,
+          this.elapsedTime,
+          this.player.x + this.player.width / 2
+        );
+      } else {
+        this.chamber.update(dt, this.state, this.potential, this.gain, this.elapsedTime);
+        this.chamber.updateCamera(
+          dt,
+          this.width,
+          this.height,
+          this.state,
+          this.potential,
+          this.gain,
+          this.elapsedTime,
+          this.player.x + this.player.width / 2
+        );
+      }
     }
 
     /**
@@ -2111,20 +2303,36 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      this.chamber.render(
-        ctx,
-        w,
-        h,
-        this.state,
-        this.potential,
-        this.gain,
-        this.elapsedTime,
-        this.sessionTime,
-        this.player,
-        this.potentiometer,
-        this.motors,
-        this.mission
-      );
+      if (this.currentLevel === 2) {
+        this.station.render(
+          ctx,
+          w,
+          h,
+          this.state,
+          this.potential,
+          this.gain,
+          this.elapsedTime,
+          this.sessionTime,
+          this.player,
+          this.potentiometer,
+          this.motors
+        );
+      } else {
+        this.chamber.render(
+          ctx,
+          w,
+          h,
+          this.state,
+          this.potential,
+          this.gain,
+          this.elapsedTime,
+          this.sessionTime,
+          this.player,
+          this.potentiometer,
+          this.motors,
+          this.mission
+        );
+      }
 
       this.drawScanLine(ctx, w);
       this.drawCanvasTelemetry(ctx, w, h);
