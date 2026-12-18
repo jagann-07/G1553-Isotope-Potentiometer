@@ -45,6 +45,84 @@
   }
 
   /**
+   * Interactive Half-Life Potentiometer with resistor track, scale, draggable wiper,
+   * and real-time voltage division: Vout = Vin * (R2 / (R1 + R2)).
+   */
+  class HalfLifePotentiometer {
+    constructor(vin = 12.0, totalResistanceOhms = 10000) {
+      this.vin = vin;
+      this.totalResistance = totalResistanceOhms;
+      this.cx = WORLD.CENTER_X;
+      this.cy = 330;
+      this.radius = 148;
+      this.startAngle = Math.PI * 0.75;
+      this.endAngle = Math.PI * 2.25;
+      this.reset();
+    }
+
+    reset() {
+      this.wiperPos = 0.5; // 0..1
+      this.targetWiperPos = 0.5;
+      this.isDragging = false;
+    }
+
+    getR1() {
+      return this.totalResistance * (1 - this.wiperPos);
+    }
+
+    getR2() {
+      return this.totalResistance * this.wiperPos;
+    }
+
+    getVout() {
+      const r1 = this.getR1();
+      const r2 = this.getR2();
+      const denom = r1 + r2;
+      if (denom <= 0) return 0;
+      return this.vin * (r2 / denom);
+    }
+
+    setTargetPosition(pos) {
+      this.targetWiperPos = clamp(pos, 0, 1);
+    }
+
+    nudge(delta) {
+      this.setTargetPosition(this.targetWiperPos + delta);
+    }
+
+    update(dt) {
+      if (this.isDragging) {
+        this.wiperPos = this.targetWiperPos;
+      } else {
+        const smooth = 1 - Math.exp(-18 * dt);
+        this.wiperPos = lerp(this.wiperPos, this.targetWiperPos, smooth);
+      }
+    }
+
+    hitTest(wx, wy) {
+      const dx = wx - this.cx;
+      const dy = wy - this.cy;
+      const dist = Math.hypot(dx, dy);
+      return dist >= this.radius - 36 && dist <= this.radius + 36;
+    }
+
+    setFromWorldPoint(wx, wy) {
+      const dx = wx - this.cx;
+      const dy = wy - this.cy;
+      let angle = Math.atan2(dy, dx);
+      if (angle < this.startAngle) {
+        angle += Math.PI * 2;
+      }
+      const totalSpan = this.endAngle - this.startAngle;
+      let ratio = (angle - this.startAngle) / totalSpan;
+      // Clamp dead-zone at bottom gap
+      if (ratio > 1 && ratio < 1.35) ratio = 1;
+      else if (ratio >= 1.35) ratio = 0;
+      this.setTargetPosition(ratio);
+    }
+  }
+
+  /**
    * Controllable 2D sci-fi operative with physics, collisions, and procedural animations.
    */
   class Player {
@@ -386,7 +464,7 @@
       };
     }
 
-    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null) {
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null, potentiometer = null) {
       const palette = this.getStatePalette(state, elapsedTime);
 
       ctx.save();
@@ -407,7 +485,8 @@
         gain,
         elapsedTime,
         sessionTime,
-        state
+        state,
+        potentiometer
       );
       if (player && state !== GameState.MENU) {
         player.render(ctx, palette);
@@ -986,7 +1065,8 @@
       gain,
       elapsedTime,
       sessionTime,
-      state
+      state,
+      potentiometer
     ) {
       const cx = WORLD.CENTER_X;
       const cy = 330;
@@ -1061,38 +1141,70 @@
       ctx.stroke();
       ctx.restore();
 
-      // Potentiometer dial arc (-225 deg to +45 deg)
+      // Potentiometer dial arc (-225 deg to +45 deg) — Resistor Track
       const startAngle = Math.PI * 0.75;
       const endAngle = Math.PI * 2.25;
       const totalSpan = endAngle - startAngle;
 
-      ctx.strokeStyle = 'rgba(125, 166, 190, 0.22)';
-      ctx.lineWidth = 14;
+      // Carbon/wire-wound resistor track substrate
+      ctx.strokeStyle = 'rgba(125, 166, 190, 0.24)';
+      ctx.lineWidth = 16;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.arc(0, 0, radius, startAngle, endAngle);
       ctx.stroke();
 
-      // Active Potential Arc
-      const valueRatio = potential / 100;
+      // Wire-wound resistor coil segments along the track
+      ctx.strokeStyle = 'rgba(255, 176, 32, 0.28)';
+      ctx.lineWidth = 10;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, startAngle, endAngle);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Active Potential Arc (R2 energized portion)
+      const valueRatio = potentiometer ? potentiometer.wiperPos : potential / 100;
       const activeAngle = startAngle + totalSpan * valueRatio;
 
       ctx.strokeStyle = palette.primary;
       ctx.shadowColor = palette.primary;
       ctx.shadowBlur = state === GameState.PLAYING ? 16 : 8;
+      ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.arc(0, 0, radius, startAngle, activeAngle);
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Calibrated tick marks
+      // Terminal Lugs (GND at startAngle, +Vin at endAngle)
+      const gndX = Math.cos(startAngle) * radius;
+      const gndY = Math.sin(startAngle) * radius;
+      const vinX = Math.cos(endAngle) * radius;
+      const vinY = Math.sin(endAngle) * radius;
+
+      ctx.fillStyle = '#183c5a';
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gndX, gndY, 8, 0, Math.PI * 2);
+      ctx.arc(vinX, vinY, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#7da6be';
+      ctx.font = '700 10px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('0kΩ GND', gndX - 18, gndY + 20);
+      ctx.fillText('10kΩ +12V', vinX + 20, vinY + 20);
+
+      // Calibrated resistance scale tick marks
       const tickCount = 20;
       for (let i = 0; i <= tickCount; i += 1) {
         const tickRatio = i / tickCount;
         const angle = startAngle + totalSpan * tickRatio;
         const isMajor = i % 5 === 0;
-        const innerR = radius - (isMajor ? 22 : 15);
-        const outerR = radius - 8;
+        const innerR = radius - (isMajor ? 24 : 16);
+        const outerR = radius - 10;
 
         ctx.strokeStyle =
           tickRatio <= valueRatio ? palette.secondary : 'rgba(125, 166, 190, 0.38)';
@@ -1103,7 +1215,7 @@
         ctx.stroke();
       }
 
-      // Inner Isotope Core Ring responding to Gain (W/S or Up/Down)
+      // Inner Isotope Core Ring responding to Gain
       const gainRadius = radius * (0.28 + (gain / 100) * 0.28);
       const pulse = state === GameState.PLAYING ? Math.sin(elapsedTime * 4) * 2.5 : 0;
 
@@ -1118,15 +1230,24 @@
       ctx.fill();
       ctx.stroke();
 
-      // Potentiometer Needle
+      // Potentiometer Wiper Arm & Draggable Contact Head
+      const wiperX = Math.cos(activeAngle) * radius;
+      const wiperY = Math.sin(activeAngle) * radius;
+
       ctx.strokeStyle = '#e4f6ff';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(
-        Math.cos(activeAngle) * (radius - 6),
-        Math.sin(activeAngle) * (radius - 6)
-      );
+      ctx.lineTo(wiperX, wiperY);
+      ctx.stroke();
+
+      // Draggable wiper contact node on resistor track
+      ctx.fillStyle = potentiometer?.isDragging ? '#ffffff' : palette.secondary;
+      ctx.strokeStyle = '#071320';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(wiperX, wiperY, potentiometer?.isDragging ? 11 : 9, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
 
       // Center Hub
@@ -1138,16 +1259,24 @@
       ctx.fill();
       ctx.stroke();
 
-      // Value Readout
+      // Real-Time Voltage Division & Resistance Readouts
+      const r1k = potentiometer ? (potentiometer.getR1() / 1000).toFixed(2) : '5.00';
+      const r2k = potentiometer ? (potentiometer.getR2() / 1000).toFixed(2) : '5.00';
+      const vout = potentiometer ? potentiometer.getVout().toFixed(2) : '6.00';
+
       ctx.fillStyle = '#e4f6ff';
-      ctx.font = '700 22px "Cascadia Code", Consolas, monospace';
+      ctx.font = '700 20px "Cascadia Code", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${potential.toFixed(1)}%`, 0, radius * 0.72);
+      ctx.fillText(`Vout ${vout}V`, 0, radius * 0.62);
+
+      ctx.fillStyle = palette.secondary;
+      ctx.font = '600 11px "Cascadia Code", Consolas, monospace';
+      ctx.fillText(`R1:${r1k}kΩ  R2:${r2k}kΩ`, 0, radius * 0.80);
 
       ctx.fillStyle = '#7da6be';
-      ctx.font = '600 12px "Cascadia Code", Consolas, monospace';
-      ctx.fillText(`GAIN ${gain.toFixed(0)}%`, 0, radius * 0.92);
+      ctx.font = '600 10px "Cascadia Code", Consolas, monospace';
+      ctx.fillText(`DRAG WIPER or Q/E  |  GAIN ${gain.toFixed(0)}%`, 0, radius * 0.96);
 
       ctx.restore();
     }
@@ -1229,9 +1358,10 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Calibration Chamber & Phase 3 Player
+      // Phase 2 Calibration Chamber, Phase 3 Player, Phase 4 Potentiometer
       this.chamber = new CalibrationChamber();
       this.player = new Player();
+      this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
 
       // Keyboard state
       this.pressedKeys = new Set();
@@ -1241,6 +1371,12 @@
       this.handleKeyDown = this.onKeyDown.bind(this);
       this.handleKeyUp = this.onKeyUp.bind(this);
       this.handleBlur = this.onWindowBlur.bind(this);
+      this.handlePointerDown = this.onPointerDown.bind(this);
+      this.handlePointerMove = this.onPointerMove.bind(this);
+      this.handlePointerUp = this.onPointerUp.bind(this);
+      this.handleTouchStart = this.onTouchStart.bind(this);
+      this.handleTouchMove = this.onTouchMove.bind(this);
+      this.handleTouchEnd = this.onTouchEnd.bind(this);
       this.loop = this.gameLoop.bind(this);
     }
 
@@ -1270,6 +1406,12 @@
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
       window.addEventListener('blur', this.handleBlur);
+      this.canvas.addEventListener('mousedown', this.handlePointerDown);
+      window.addEventListener('mousemove', this.handlePointerMove);
+      window.addEventListener('mouseup', this.handlePointerUp);
+      this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: false });
+      window.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+      window.addEventListener('touchend', this.handleTouchEnd);
 
       if (typeof ResizeObserver === 'function') {
         this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
@@ -1362,6 +1504,7 @@
       this.gain = 50;
       this.sessionTime = 0;
       this.player.reset();
+      this.potentiometer.reset();
       this.setState(GameState.PLAYING);
       this.canvas.focus?.();
     }
@@ -1448,8 +1591,63 @@
       this.pressedKeys.delete(event.code);
     }
 
+    clientToWorld(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      return {
+        x: sx / this.chamber.viewScale + this.chamber.cameraX,
+        y: sy / this.chamber.viewScale + this.chamber.cameraY,
+      };
+    }
+
+    onPointerDown(event) {
+      if (this.state !== GameState.PLAYING) return;
+      const worldPt = this.clientToWorld(event.clientX, event.clientY);
+      if (this.potentiometer.hitTest(worldPt.x, worldPt.y)) {
+        this.potentiometer.isDragging = true;
+        this.potentiometer.setFromWorldPoint(worldPt.x, worldPt.y);
+      }
+    }
+
+    onPointerMove(event) {
+      if (!this.potentiometer.isDragging || this.state !== GameState.PLAYING) return;
+      const worldPt = this.clientToWorld(event.clientX, event.clientY);
+      this.potentiometer.setFromWorldPoint(worldPt.x, worldPt.y);
+    }
+
+    onPointerUp() {
+      this.potentiometer.isDragging = false;
+    }
+
+    onTouchStart(event) {
+      if (this.state !== GameState.PLAYING || event.touches.length === 0) return;
+      const touch = event.touches[0];
+      const worldPt = this.clientToWorld(touch.clientX, touch.clientY);
+      if (this.potentiometer.hitTest(worldPt.x, worldPt.y)) {
+        event.preventDefault();
+        this.potentiometer.isDragging = true;
+        this.potentiometer.setFromWorldPoint(worldPt.x, worldPt.y);
+      }
+    }
+
+    onTouchMove(event) {
+      if (!this.potentiometer.isDragging || this.state !== GameState.PLAYING || event.touches.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      const touch = event.touches[0];
+      const worldPt = this.clientToWorld(touch.clientX, touch.clientY);
+      this.potentiometer.setFromWorldPoint(worldPt.x, worldPt.y);
+    }
+
+    onTouchEnd() {
+      this.potentiometer.isDragging = false;
+    }
+
     onWindowBlur() {
       this.pressedKeys.clear();
+      this.potentiometer.isDragging = false;
     }
 
     isAnyKeyPressed(codes) {
@@ -1506,9 +1704,18 @@
         if (up) verticalDelta += 1;
         if (down) verticalDelta -= 1;
 
-        if (horizontalDelta !== 0) {
-          this.potential = clamp(this.potential + horizontalDelta * adjustRate * dt, 0, 100);
+        const wiperLeft = this.isAnyKeyPressed(['KeyQ', 'BracketLeft']);
+        const wiperRight = this.isAnyKeyPressed(['KeyE', 'BracketRight']);
+
+        if (wiperLeft) {
+          this.potentiometer.nudge(-0.45 * dt);
         }
+        if (wiperRight) {
+          this.potentiometer.nudge(0.45 * dt);
+        }
+
+        this.potentiometer.update(dt);
+        this.potential = this.potentiometer.wiperPos * 100;
 
         if (verticalDelta !== 0) {
           this.gain = clamp(this.gain + verticalDelta * adjustRate * dt, 0, 100);
@@ -1559,7 +1766,8 @@
         this.gain,
         this.elapsedTime,
         this.sessionTime,
-        this.player
+        this.player,
+        this.potentiometer
       );
 
       this.drawScanLine(ctx, w);
