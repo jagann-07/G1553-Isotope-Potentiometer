@@ -1,9 +1,9 @@
 :root {
-  --bg-deep: #04090f;
-  --bg-panel: rgba(8, 20, 34, 0.88);
-  --bg-hud: rgba(7, 17, 29, 0.92);
-  --border-cyan: rgba(0, 240, 255, 0.35);
-  --border-bright: rgba(0, 240, 255, 0.8);
+  --bg-deep: #03070d;
+  --bg-panel: rgba(7, 18, 32, 0.88);
+  --bg-hud: rgba(6, 15, 27, 0.94);
+  --border-cyan: rgba(0, 240, 255, 0.36);
+  --border-bright: rgba(0, 240, 255, 0.84);
   --cyan: #00f0ff;
   --isotope: #39ff88;
   --amber: #ffb020;
@@ -35,11 +35,13 @@ body {
 
 body {
   background-image:
-    radial-gradient(circle at 50% 45%, rgba(0, 240, 255, 0.08), transparent 62%),
-    linear-gradient(180deg, #03070c 0%, #07121e 100%);
+    radial-gradient(circle at 50% 45%, rgba(0, 240, 255, 0.1), transparent 60%),
+    radial-gradient(circle at 18% 15%, rgba(57, 255, 136, 0.05), transparent 45%),
+    linear-gradient(180deg, #02060b 0%, #071320 100%);
 }
 
 .sci-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -47,6 +49,33 @@ body {
   min-height: 100vh;
   padding: clamp(8px, 1.5vw, 18px);
   gap: clamp(8px, 1.2vw, 14px);
+}
+
+/* Subtle lab bulkhead texture behind the HUD shell */
+.sci-shell::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(0, 240, 255, 0.015) 0 1px,
+      transparent 1px 64px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 240, 255, 0.015) 0 1px,
+      transparent 1px 64px
+    );
+  z-index: 0;
+}
+
+.hud-header,
+.canvas-stage,
+.hud-footer {
+  position: relative;
+  z-index: 1;
 }
 
 /* Header HUD */
@@ -61,8 +90,9 @@ body {
   border: 1px solid var(--border-cyan);
   border-radius: 6px;
   box-shadow:
-    0 0 20px rgba(0, 240, 255, 0.08),
-    inset 0 1px 0 rgba(0, 240, 255, 0.18);
+    0 0 24px rgba(0, 240, 255, 0.1),
+    inset 0 1px 0 rgba(0, 240, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 240, 255, 0.08);
 }
 
 .hud-brand {
@@ -78,10 +108,10 @@ body {
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--bg-deep);
-  background: var(--cyan);
+  background: linear-gradient(135deg, var(--cyan), var(--isotope));
   padding: 3px 8px;
   border-radius: 3px;
-  box-shadow: 0 0 12px rgba(0, 240, 255, 0.5);
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.55);
 }
 
 .hud-divider {
@@ -94,7 +124,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--text-main);
-  text-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -125,6 +155,7 @@ body {
   font-weight: 700;
   min-width: 5ch;
   text-align: right;
+  text-shadow: 0 0 8px rgba(57, 255, 136, 0.4);
 }
 
 .hud-state {
@@ -134,7 +165,7 @@ body {
   padding: 4px 10px;
   border: 1px solid rgba(0, 240, 255, 0.28);
   border-radius: 4px;
-  background: rgba(0, 240, 255, 0.05);
+  background: rgba(0, 240, 255, 0.06);
 }
 
 .state-dot {
@@ -143,6 +174,7 @@ body {
   border-radius: 50%;
   background: var(--cyan);
   box-shadow: 0 0 8px var(--cyan);
+  animation: neonPulse 2.2s ease-in-out infinite;
 }
 
 .state-dot[data-state='PLAYING'] {
@@ -153,11 +185,13 @@ body {
 .state-dot[data-state='PAUSED'] {
   background: var(--amber);
   box-shadow: 0 0 10px var(--amber);
+  animation: none;
 }
 
 .state-dot[data-state='GAME_OVER'] {
   background: var(--crimson);
-  box-shadow: 0 0 10px var(--crimson);
+  box-shadow: 0 0 12px var(--crimson);
+  animation: alertBlink 0.9s ease-in-out infinite;
 }
 
 .state-badge {
@@ -166,7 +200,7 @@ body {
   color: var(--cyan);
 }
 
-/* Responsive Canvas Stage */
+/* Responsive Canvas Stage — Calibration Chamber Housing */
 .canvas-stage {
   position: relative;
   flex: 1 1 auto;
@@ -174,29 +208,87 @@ body {
   width: 100%;
   border: 1px solid var(--border-cyan);
   border-radius: 8px;
-  background: radial-gradient(circle at center, #081828 0%, #030911 100%);
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(0, 240, 255, 0.09) 0%, transparent 62%),
+    linear-gradient(180deg, #05111e 0%, #030911 100%);
   overflow: hidden;
   box-shadow:
-    0 0 32px rgba(0, 240, 255, 0.1),
-    inset 0 0 40px rgba(0, 0, 0, 0.75);
+    0 0 36px rgba(0, 240, 255, 0.14),
+    inset 0 0 48px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(0, 240, 255, 0.22);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.canvas-stage[data-state='PLAYING'] {
+  border-color: rgba(57, 255, 136, 0.48);
+  box-shadow:
+    0 0 42px rgba(0, 240, 255, 0.18),
+    0 0 22px rgba(57, 255, 136, 0.1),
+    inset 0 0 48px rgba(0, 0, 0, 0.8);
+}
+
+.canvas-stage[data-state='PAUSED'] {
+  border-color: rgba(255, 176, 32, 0.52);
+  box-shadow:
+    0 0 30px rgba(255, 176, 32, 0.14),
+    inset 0 0 56px rgba(0, 0, 0, 0.85);
+}
+
+.canvas-stage[data-state='GAME_OVER'] {
+  border-color: rgba(255, 59, 92, 0.65);
+  box-shadow:
+    0 0 38px rgba(255, 59, 92, 0.22),
+    inset 0 0 56px rgba(25, 0, 8, 0.78);
+}
+
+/* Subtle CRT / optical chamber viewport scanlines & rim vignette */
+.canvas-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.014) 0px,
+    rgba(255, 255, 255, 0.014) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+.canvas-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 60%,
+    rgba(2, 6, 12, 0.58) 100%
+  );
 }
 
 #gameCanvas {
   display: block;
   width: 100%;
   height: 100%;
+  position: relative;
+  z-index: 0;
 }
 
 /* Corner Brackets */
 .hud-corner {
   position: absolute;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   pointer-events: none;
-  z-index: 2;
+  z-index: 3;
   border-color: var(--cyan);
   border-style: solid;
-  opacity: 0.75;
+  opacity: 0.82;
+  filter: drop-shadow(0 0 6px rgba(0, 240, 255, 0.6));
 }
 
 .corner-tl {
@@ -243,9 +335,9 @@ body {
   border: 1px solid var(--border-bright);
   border-radius: 8px;
   text-align: center;
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(12px);
   box-shadow:
-    0 0 40px rgba(0, 240, 255, 0.16),
+    0 0 44px rgba(0, 240, 255, 0.18),
     inset 0 0 24px rgba(0, 240, 255, 0.06);
 }
 
@@ -256,7 +348,7 @@ body {
 .state-panel-alert {
   border-color: rgba(255, 59, 92, 0.85);
   box-shadow:
-    0 0 40px rgba(255, 59, 92, 0.2),
+    0 0 44px rgba(255, 59, 92, 0.24),
     inset 0 0 24px rgba(255, 59, 92, 0.08);
 }
 
@@ -300,8 +392,8 @@ body {
   margin-bottom: 24px;
   padding: 12px 14px;
   border-radius: 6px;
-  background: rgba(3, 10, 18, 0.72);
-  border: 1px solid rgba(0, 240, 255, 0.2);
+  background: rgba(3, 10, 18, 0.74);
+  border: 1px solid rgba(0, 240, 255, 0.22);
 }
 
 .control-item {
@@ -327,6 +419,7 @@ body {
   background: rgba(0, 240, 255, 0.08);
   border: 1px solid rgba(0, 240, 255, 0.45);
   border-radius: 4px;
+  box-shadow: inset 0 0 8px rgba(0, 240, 255, 0.12);
 }
 
 .control-desc {
@@ -371,11 +464,11 @@ body {
 .sci-btn-primary {
   background: linear-gradient(135deg, #00d4ff 0%, #39ff88 100%);
   color: #031018;
-  box-shadow: 0 0 22px rgba(0, 240, 255, 0.4);
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.42);
 }
 
 .sci-btn-primary:hover {
-  box-shadow: 0 0 28px rgba(57, 255, 136, 0.6);
+  box-shadow: 0 0 30px rgba(57, 255, 136, 0.65);
 }
 
 .sci-btn-secondary {
@@ -385,7 +478,7 @@ body {
 }
 
 .sci-btn-secondary:hover {
-  background: rgba(0, 240, 255, 0.2);
+  background: rgba(0, 240, 255, 0.22);
 }
 
 .sci-btn-danger {
@@ -395,7 +488,7 @@ body {
 }
 
 .sci-btn-danger:hover {
-  background: rgba(255, 59, 92, 0.26);
+  background: rgba(255, 59, 92, 0.28);
 }
 
 /* Footer HUD */
@@ -417,6 +510,28 @@ body {
 .footer-item strong {
   color: var(--cyan);
   font-weight: 700;
+}
+
+@keyframes neonPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes alertBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
 }
 
 @media (max-width: 640px) {

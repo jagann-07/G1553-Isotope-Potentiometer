@@ -19,8 +19,950 @@
     'Space',
   ]);
 
+  const WORLD = Object.freeze({
+    WIDTH: 2200,
+    HEIGHT: 720,
+    FLOOR_Y: 600,
+    CEILING_Y: 62,
+    CENTER_X: 1100,
+  });
+
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  /**
+   * Renders the Phase 2 futuristic sci-fi Calibration Chamber world and its animated lighting.
+   */
+  class CalibrationChamber {
+    constructor() {
+      this.cameraX = 0;
+      this.cameraY = 0;
+      this.targetCameraX = 0;
+      this.targetCameraY = 0;
+      this.viewScale = 1;
+
+      this.motes = this.createAmbientMotes(48);
+      this.bubbles = this.createCoolantBubbles(24);
+      this.arcSeed = 0;
+    }
+
+    createAmbientMotes(count) {
+      const motes = [];
+      for (let i = 0; i < count; i += 1) {
+        motes.push({
+          x: ((i * 197 + 73) % (WORLD.WIDTH - 240)) + 120,
+          y: ((i * 131 + 41) % (WORLD.FLOOR_Y - WORLD.CEILING_Y - 60)) + WORLD.CEILING_Y + 30,
+          r: 1.2 + (i % 4) * 0.65,
+          speedY: 8 + (i % 5) * 4,
+          phase: i * 0.85,
+          hue: i % 3 === 0 ? '57, 255, 136' : '0, 240, 255',
+        });
+      }
+      return motes;
+    }
+
+    createCoolantBubbles(count) {
+      const bubbles = [];
+      for (let i = 0; i < count; i += 1) {
+        bubbles.push({
+          tankIndex: i % 2,
+          offsetX: ((i * 23) % 34) - 17,
+          progress: (i * 0.137) % 1,
+          speed: 0.22 + (i % 4) * 0.08,
+          r: 1.8 + (i % 3) * 0.9,
+        });
+      }
+      return bubbles;
+    }
+
+    update(dt, state, potential, gain, elapsedTime) {
+      if (state === GameState.PLAYING) {
+        this.arcSeed += dt * (8 + gain * 0.18);
+
+        for (let i = 0; i < this.motes.length; i += 1) {
+          const m = this.motes[i];
+          m.y -= m.speedY * dt;
+          m.x += Math.sin(elapsedTime * 1.4 + m.phase) * 9 * dt;
+          if (m.y < WORLD.CEILING_Y + 24) {
+            m.y = WORLD.FLOOR_Y - 24;
+          }
+        }
+
+        for (let i = 0; i < this.bubbles.length; i += 1) {
+          const b = this.bubbles[i];
+          b.progress = (b.progress + b.speed * dt) % 1;
+        }
+      } else if (state === GameState.MENU) {
+        this.arcSeed += dt * 4;
+      }
+    }
+
+    updateCamera(dt, viewWidth, viewHeight, state, potential, gain, elapsedTime, instant = false) {
+      const scale = clamp(viewHeight / WORLD.HEIGHT, 0.42, 1.85);
+      this.viewScale = scale;
+
+      const visibleWorldW = viewWidth / scale;
+      const visibleWorldH = viewHeight / scale;
+
+      if (visibleWorldW >= WORLD.WIDTH) {
+        this.targetCameraX = (WORLD.WIDTH - visibleWorldW) * 0.5;
+      } else {
+        const maxCamX = WORLD.WIDTH - visibleWorldW;
+        const centerCamX = (WORLD.WIDTH - visibleWorldW) * 0.5;
+
+        if (state === GameState.MENU) {
+          const idleRatio = 0.5 + Math.sin(elapsedTime * 0.28) * 0.28;
+          this.targetCameraX = clamp(idleRatio * maxCamX, 0, maxCamX);
+        } else {
+          // Potential (0..100) smoothly pans across the Calibration Chamber bays
+          const panNormalized = (potential - 50) / 50;
+          const panRange = Math.min(maxCamX * 0.5, 420);
+          this.targetCameraX = clamp(centerCamX + panNormalized * panRange, 0, maxCamX);
+        }
+      }
+
+      // Subtle vertical framing shift driven by gain during active play
+      const baseCamY = (WORLD.HEIGHT - visibleWorldH) * 0.5;
+      const gainOffset = state === GameState.PLAYING ? ((50 - gain) / 50) * 14 : 0;
+      this.targetCameraY = baseCamY + gainOffset;
+
+      if (instant) {
+        this.cameraX = this.targetCameraX;
+        this.cameraY = this.targetCameraY;
+      } else {
+        const smooth = 1 - Math.exp(-7 * dt);
+        this.cameraX = lerp(this.cameraX, this.targetCameraX, smooth);
+        this.cameraY = lerp(this.cameraY, this.targetCameraY, smooth);
+      }
+    }
+
+    getStatePalette(state, elapsedTime) {
+      if (state === GameState.GAME_OVER) {
+        const pulse = 0.55 + Math.sin(elapsedTime * 6) * 0.45;
+        return {
+          primary: '#ff3b5c',
+          secondary: '#ff8a4c',
+          glowRgb: '255, 59, 92',
+          doorStatus: '#ff3b5c',
+          lightAlpha: 0.14 * pulse + 0.06,
+        };
+      }
+      if (state === GameState.PAUSED) {
+        return {
+          primary: '#ffb020',
+          secondary: '#00f0ff',
+          glowRgb: '255, 176, 32',
+          doorStatus: '#ffb020',
+          lightAlpha: 0.08,
+        };
+      }
+      return {
+        primary: '#00f0ff',
+        secondary: '#39ff88',
+        glowRgb: '0, 240, 255',
+        doorStatus: '#39ff88',
+        lightAlpha: state === GameState.PLAYING ? 0.16 : 0.11,
+      };
+    }
+
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime) {
+      const palette = this.getStatePalette(state, elapsedTime);
+
+      ctx.save();
+      ctx.scale(this.viewScale, this.viewScale);
+      ctx.translate(-this.cameraX, -this.cameraY);
+
+      this.drawDeepBackground(ctx, palette, elapsedTime);
+      this.drawBackWalls(ctx, palette, elapsedTime, state);
+      this.drawCeilingArchitecture(ctx, palette, elapsedTime, state);
+      this.drawBlastDoors(ctx, palette);
+      this.drawFloorAndConduits(ctx, palette, elapsedTime, state);
+      this.drawPlatforms(ctx, palette);
+      this.drawChamberEquipment(ctx, palette, potential, gain, elapsedTime, state);
+      this.drawCentralPedestalAndPotentiometer(
+        ctx,
+        palette,
+        potential,
+        gain,
+        elapsedTime,
+        sessionTime,
+        state
+      );
+      this.drawAnimatedLightingAndMotes(ctx, palette, state);
+
+      ctx.restore();
+    }
+
+    drawDeepBackground(ctx, palette, elapsedTime) {
+      // Main chamber atmospheric backdrop
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, WORLD.HEIGHT);
+      bgGrad.addColorStop(0, '#040b14');
+      bgGrad.addColorStop(0.5, '#071726');
+      bgGrad.addColorStop(1, '#030911');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.HEIGHT);
+
+      // Parallax distant containment bay behind observation windows
+      const parallaxOffset = this.cameraX * 0.25;
+      ctx.save();
+      ctx.translate(parallaxOffset, 0);
+
+      // Distant structural grid
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.05)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = -200; x <= WORLD.WIDTH + 200; x += 64) {
+        ctx.moveTo(x, WORLD.CEILING_Y);
+        ctx.lineTo(x, WORLD.FLOOR_Y);
+      }
+      for (let y = WORLD.CEILING_Y; y <= WORLD.FLOOR_Y; y += 64) {
+        ctx.moveTo(-200, y);
+        ctx.lineTo(WORLD.WIDTH + 200, y);
+      }
+      ctx.stroke();
+
+      // Distant glowing reactor silhouettes
+      const towerXs = [360, 760, 1100, 1440, 1840];
+      for (let i = 0; i < towerXs.length; i += 1) {
+        const tx = towerXs[i];
+        ctx.fillStyle = 'rgba(8, 28, 46, 0.72)';
+        ctx.fillRect(tx - 26, 120, 52, 430);
+        const coreGlow = 0.14 + Math.sin(elapsedTime * 1.5 + i) * 0.05;
+        ctx.fillStyle = `rgba(${palette.glowRgb}, ${coreGlow.toFixed(3)})`;
+        ctx.fillRect(tx - 6, 150, 12, 370);
+      }
+
+      ctx.restore();
+    }
+
+    drawBackWalls(ctx, palette, elapsedTime, state) {
+      // Armored bulkhead wall sections with recessed observation windows
+      const bayPositions = [220, 620, 1020, 1420, 1820];
+
+      for (let i = 0; i < bayPositions.length; i += 1) {
+        const bx = bayPositions[i];
+        const bw = 340;
+
+        // Upper bulkhead plate
+        ctx.fillStyle = '#091827';
+        ctx.fillRect(bx, WORLD.CEILING_Y, bw, 110);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.18)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx + 4, WORLD.CEILING_Y + 6, bw - 8, 98);
+
+        // Observation window cutout
+        const winY = WORLD.CEILING_Y + 122;
+        const winH = 225;
+        ctx.fillStyle = 'rgba(3, 12, 22, 0.45)';
+        ctx.fillRect(bx + 14, winY, bw - 28, winH);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(bx + 14, winY, bw - 28, winH);
+
+        // Window mullion ribs
+        ctx.strokeStyle = 'rgba(13, 38, 61, 0.9)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(bx + bw * 0.5, winY);
+        ctx.lineTo(bx + bw * 0.5, winY + winH);
+        ctx.stroke();
+
+        // Lower wall panel below windows
+        const lowY = winY + winH + 10;
+        const lowH = WORLD.FLOOR_Y - lowY;
+        ctx.fillStyle = '#0a1929';
+        ctx.fillRect(bx, lowY, bw, lowH);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx + 4, lowY + 4, bw - 8, lowH - 8);
+
+        // Neon horizontal data conduit strip
+        const pulseX = state === GameState.PAUSED ? 0 : (elapsedTime * 110 + i * 70) % (bw - 40);
+        ctx.fillStyle = 'rgba(0, 240, 255, 0.18)';
+        ctx.fillRect(bx + 18, lowY + 26, bw - 36, 4);
+        ctx.fillStyle = palette.primary;
+        ctx.fillRect(bx + 18 + pulseX, lowY + 25, 28, 6);
+
+        // Ventilation louver grilles
+        ctx.fillStyle = '#050d16';
+        ctx.fillRect(bx + 24, lowY + 54, 72, 68);
+        ctx.strokeStyle = 'rgba(125, 166, 190, 0.28)';
+        ctx.lineWidth = 1;
+        for (let gy = lowY + 62; gy < lowY + 116; gy += 8) {
+          ctx.beginPath();
+          ctx.moveTo(bx + 30, gy);
+          ctx.lineTo(bx + 90, gy);
+          ctx.stroke();
+        }
+      }
+
+      // Vertical heavy structural columns separating bays
+      const colXs = [180, 580, 980, 1380, 1780, 2000];
+      for (let i = 0; i < colXs.length; i += 1) {
+        const cx = colXs[i];
+        ctx.fillStyle = '#0d2135';
+        ctx.fillRect(cx - 18, WORLD.CEILING_Y, 36, WORLD.FLOOR_Y - WORLD.CEILING_Y);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.24)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx - 18, WORLD.CEILING_Y, 36, WORLD.FLOOR_Y - WORLD.CEILING_Y);
+
+        // Vertical neon column accent
+        ctx.fillStyle = palette.primary;
+        ctx.globalAlpha = 0.72;
+        ctx.fillRect(cx - 2, WORLD.CEILING_Y + 34, 4, WORLD.FLOOR_Y - WORLD.CEILING_Y - 68);
+        ctx.globalAlpha = 1;
+      }
+
+      // Outer containment walls (far left and far right)
+      this.drawOuterContainmentWall(ctx, 0, 110, palette);
+      this.drawOuterContainmentWall(ctx, WORLD.WIDTH - 110, 110, palette);
+    }
+
+    drawOuterContainmentWall(ctx, x, w, palette) {
+      ctx.fillStyle = '#081523';
+      ctx.fillRect(x, 0, w, WORLD.HEIGHT);
+      ctx.strokeStyle = palette.primary;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 6, 8, w - 12, WORLD.HEIGHT - 16);
+      ctx.globalAlpha = 1;
+
+      // Rivet / panel seams
+      ctx.fillStyle = '#0e2438';
+      for (let py = 80; py < WORLD.FLOOR_Y; py += 90) {
+        ctx.fillRect(x + 16, py, w - 32, 68);
+      }
+    }
+
+    drawCeilingArchitecture(ctx, palette, elapsedTime, state) {
+      // Heavy overhead ceiling bulkhead
+      ctx.fillStyle = '#071320';
+      ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.CEILING_Y);
+
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, WORLD.CEILING_Y);
+      ctx.lineTo(WORLD.WIDTH, WORLD.CEILING_Y);
+      ctx.stroke();
+
+      // Overhead gantry truss & power pipes
+      ctx.fillStyle = '#0c1f32';
+      ctx.fillRect(110, 14, WORLD.WIDTH - 220, 18);
+
+      ctx.strokeStyle = 'rgba(57, 255, 136, 0.3)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(110, 42);
+      ctx.lineTo(WORLD.WIDTH - 110, 42);
+      ctx.stroke();
+
+      // Truss diagonals
+      ctx.strokeStyle = 'rgba(125, 166, 190, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = 120; x < WORLD.WIDTH - 150; x += 48) {
+        ctx.moveTo(x, 14);
+        ctx.lineTo(x + 24, 32);
+        ctx.lineTo(x + 48, 14);
+      }
+      ctx.stroke();
+
+      // Ceiling light emitter housings
+      const lampXs = [360, 740, 1100, 1460, 1840];
+      for (let i = 0; i < lampXs.length; i += 1) {
+        const lx = lampXs[i];
+        ctx.fillStyle = '#112a42';
+        ctx.fillRect(lx - 34, WORLD.CEILING_Y - 10, 68, 16);
+        ctx.fillStyle = state === GameState.GAME_OVER ? '#ff3b5c' : '#9ef8ff';
+        ctx.fillRect(lx - 24, WORLD.CEILING_Y + 2, 48, 5);
+
+        // Subtle warning beacon pulse on ceiling
+        if (state === GameState.GAME_OVER) {
+          const blink = 0.4 + Math.sin(elapsedTime * 8 + i) * 0.4;
+          ctx.fillStyle = `rgba(255, 59, 92, ${blink.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(lx, WORLD.CEILING_Y + 12, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    drawBlastDoors(ctx, palette) {
+      this.drawSingleBlastDoor(ctx, 110, WORLD.FLOOR_Y - 210, 96, 210, 'BAY-01', palette);
+      this.drawSingleBlastDoor(ctx, WORLD.WIDTH - 206, WORLD.FLOOR_Y - 210, 96, 210, 'BAY-03', palette);
+    }
+
+    drawSingleBlastDoor(ctx, x, y, w, h, label, palette) {
+      ctx.save();
+
+      // Outer armored frame
+      ctx.fillStyle = '#0c1f31';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+
+      // Inner recessed door leaves
+      const pad = 10;
+      const innerW = w - pad * 2;
+      const innerH = h - pad - 18;
+      ctx.fillStyle = '#07121e';
+      ctx.fillRect(x + pad, y + 18, innerW, innerH);
+
+      // Center interlocking seam
+      ctx.strokeStyle = '#183b58';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y + 18);
+      ctx.lineTo(x + w / 2, y + 18 + innerH);
+      ctx.stroke();
+
+      // Diagonal chevron seal bars
+      ctx.strokeStyle = 'rgba(255, 176, 32, 0.42)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + pad + 8, y + 54);
+      ctx.lineTo(x + w / 2 - 4, y + 72);
+      ctx.moveTo(x + w - pad - 8, y + 54);
+      ctx.lineTo(x + w / 2 + 4, y + 72);
+      ctx.stroke();
+
+      // Hydraulic lock bolts
+      ctx.fillStyle = '#1b3e5c';
+      ctx.fillRect(x + pad + 4, y + 115, 14, 24);
+      ctx.fillRect(x + w - pad - 18, y + 115, 14, 24);
+
+      // Door status light bar
+      ctx.fillStyle = palette.doorStatus;
+      ctx.shadowColor = palette.doorStatus;
+      ctx.shadowBlur = 10;
+      ctx.fillRect(x + w / 2 - 22, y + 6, 44, 6);
+      ctx.shadowBlur = 0;
+
+      // Bay label
+      ctx.fillStyle = '#7da6be';
+      ctx.font = '700 10px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + w / 2, y - 8);
+
+      ctx.restore();
+    }
+
+    drawFloorAndConduits(ctx, palette, elapsedTime, state) {
+      const floorH = WORLD.HEIGHT - WORLD.FLOOR_Y;
+
+      // Main floor deck
+      const floorGrad = ctx.createLinearGradient(0, WORLD.FLOOR_Y, 0, WORLD.HEIGHT);
+      floorGrad.addColorStop(0, '#0f253a');
+      floorGrad.addColorStop(0.25, '#091726');
+      floorGrad.addColorStop(1, '#040b12');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, WORLD.FLOOR_Y, WORLD.WIDTH, floorH);
+
+      // Top glowing deck rail
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(110, WORLD.FLOOR_Y);
+      ctx.lineTo(WORLD.WIDTH - 110, WORLD.FLOOR_Y);
+      ctx.stroke();
+
+      // Floor plate seams & hazard stripes
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.16)';
+      ctx.lineWidth = 1;
+      for (let x = 140; x < WORLD.WIDTH - 140; x += 80) {
+        ctx.beginPath();
+        ctx.moveTo(x, WORLD.FLOOR_Y);
+        ctx.lineTo(x - 24, WORLD.HEIGHT);
+        ctx.stroke();
+      }
+
+      // Sub-floor transparent coolant conduit channel
+      const pipeY = WORLD.FLOOR_Y + 34;
+      ctx.fillStyle = '#03080e';
+      ctx.fillRect(150, pipeY, WORLD.WIDTH - 300, 28);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.25)';
+      ctx.strokeRect(150, pipeY, WORLD.WIDTH - 300, 28);
+
+      // Animated energy pulses inside sub-floor pipe
+      ctx.fillStyle = palette.secondary;
+      ctx.globalAlpha = 0.3;
+      ctx.fillRect(154, pipeY + 10, WORLD.WIDTH - 308, 8);
+      ctx.globalAlpha = 0.9;
+
+      const pulseBase = state === GameState.PAUSED ? 0 : (elapsedTime * 190) % 240;
+      for (let x = 160 + pulseBase; x < WORLD.WIDTH - 180; x += 240) {
+        ctx.fillStyle = palette.primary;
+        ctx.fillRect(x, pipeY + 8, 42, 12);
+      }
+      ctx.globalAlpha = 1;
+
+      // Floor grating cutouts
+      ctx.fillStyle = 'rgba(125, 166, 190, 0.22)';
+      for (let x = 164; x < WORLD.WIDTH - 164; x += 18) {
+        ctx.fillRect(x, pipeY + 2, 6, 24);
+      }
+    }
+
+    drawPlatforms(ctx, palette) {
+      // Left and right elevated laboratory platforms
+      this.drawElevatedPlatform(ctx, 270, 455, 340, 18, palette, 'PLATFORM A');
+      this.drawElevatedPlatform(ctx, 1590, 455, 340, 18, palette, 'PLATFORM B');
+    }
+
+    drawElevatedPlatform(ctx, x, y, w, h, palette, label) {
+      ctx.save();
+
+      // Support struts down to floor
+      const strutPositions = [x + 36, x + w - 36];
+      ctx.strokeStyle = '#15344f';
+      ctx.lineWidth = 8;
+      for (let i = 0; i < strutPositions.length; i += 1) {
+        const sx = strutPositions[i];
+        ctx.beginPath();
+        ctx.moveTo(sx, y + h);
+        ctx.lineTo(sx, WORLD.FLOOR_Y);
+        ctx.stroke();
+
+        // Diagonal gusset brace
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(sx, y + h + 38);
+        ctx.lineTo(sx + (i === 0 ? 34 : -34), y + h);
+        ctx.stroke();
+        ctx.lineWidth = 8;
+      }
+
+      // Platform underside girder
+      ctx.fillStyle = '#0c1f31';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, w, h);
+
+      // Glowing neon edge strip
+      ctx.fillStyle = palette.primary;
+      ctx.fillRect(x + 4, y + 2, w - 8, 3);
+
+      // Safety railing posts & top bar
+      ctx.strokeStyle = 'rgba(125, 166, 190, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 6, y - 28);
+      ctx.lineTo(x + w - 6, y - 28);
+      for (let px = x + 6; px <= x + w - 6; px += 65) {
+        ctx.moveTo(px, y);
+        ctx.lineTo(px, y - 28);
+      }
+      ctx.stroke();
+
+      // Platform stencil
+      ctx.fillStyle = 'rgba(125, 166, 190, 0.55)';
+      ctx.font = '700 10px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + w / 2, y + 13);
+
+      ctx.restore();
+    }
+
+    drawChamberEquipment(ctx, palette, potential, gain, elapsedTime, state) {
+      // Isotope Coolant Tanks on left & right platforms
+      this.drawCoolantTank(ctx, 330, 455, 0, palette, gain);
+      this.drawCoolantTank(ctx, 1870, 455, 1, palette, gain);
+
+      // Oscilloscope / Telemetry Consoles on platforms
+      this.drawTelemetryConsole(ctx, 480, 455, palette, potential, gain, elapsedTime, state);
+      this.drawTelemetryConsole(ctx, 1660, 455, palette, potential, gain, elapsedTime, state);
+
+      // High-Voltage Capacitor Coils flanking the central chamber
+      this.drawCapacitorTower(ctx, 730, WORLD.FLOOR_Y, 175, palette, gain, elapsedTime, state, 0);
+      this.drawCapacitorTower(ctx, 1470, WORLD.FLOOR_Y, 175, palette, gain, elapsedTime, state, 1);
+    }
+
+    drawCoolantTank(ctx, cx, baseY, tankIndex, palette, gain) {
+      const tankW = 54;
+      const tankH = 126;
+      const topY = baseY - tankH;
+
+      ctx.save();
+
+      // Tank cap & base collars
+      ctx.fillStyle = '#132d46';
+      ctx.fillRect(cx - tankW / 2 - 4, baseY - 16, tankW + 8, 16);
+      ctx.fillRect(cx - tankW / 2 - 4, topY, tankW + 8, 14);
+
+      // Glass cylinder housing
+      ctx.fillStyle = 'rgba(6, 24, 38, 0.85)';
+      ctx.fillRect(cx - tankW / 2, topY + 14, tankW, tankH - 30);
+
+      // Glowing isotope coolant fluid level responding subtly to gain
+      const fluidRatio = 0.48 + (gain / 100) * 0.35;
+      const fluidH = (tankH - 34) * fluidRatio;
+      const fluidY = baseY - 16 - fluidH;
+
+      const fluidGrad = ctx.createLinearGradient(0, fluidY, 0, baseY - 16);
+      fluidGrad.addColorStop(0, 'rgba(57, 255, 136, 0.58)');
+      fluidGrad.addColorStop(1, 'rgba(0, 240, 255, 0.38)');
+      ctx.fillStyle = fluidGrad;
+      ctx.fillRect(cx - tankW / 2 + 4, fluidY, tankW - 8, fluidH);
+
+      // Rising animated bubbles inside coolant
+      ctx.fillStyle = 'rgba(220, 255, 245, 0.78)';
+      for (let i = 0; i < this.bubbles.length; i += 1) {
+        const b = this.bubbles[i];
+        if (b.tankIndex !== tankIndex) continue;
+        const by = baseY - 20 - b.progress * (fluidH - 8);
+        if (by > fluidY + 4) {
+          ctx.beginPath();
+          ctx.arc(cx + b.offsetX, by, b.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Cylinder glass highlight & outline
+      ctx.strokeStyle = palette.primary;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - tankW / 2, topY + 14, tankW, tankH - 30);
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+    }
+
+    drawTelemetryConsole(ctx, cx, baseY, palette, potential, gain, elapsedTime, state) {
+      ctx.save();
+
+      // Console pedestal & angled monitor housing
+      ctx.fillStyle = '#0e2236';
+      ctx.fillRect(cx - 28, baseY - 52, 56, 52);
+      ctx.fillStyle = '#14314c';
+      ctx.fillRect(cx - 46, baseY - 104, 92, 56);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.48)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 46, baseY - 104, 92, 56);
+
+      // Screen backdrop
+      const sx = cx - 40;
+      const sy = baseY - 98;
+      const sw = 80;
+      const sh = 42;
+      ctx.fillStyle = '#030d17';
+      ctx.fillRect(sx, sy, sw, sh);
+
+      // Live animated oscilloscope waveform
+      ctx.strokeStyle = state === GameState.GAME_OVER ? '#ff3b5c' : palette.secondary;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      const freq = 0.14 + (potential / 100) * 0.18;
+      const amp = 4 + (gain / 100) * 11;
+      const phase = state === GameState.PAUSED ? 0 : elapsedTime * 5;
+      for (let px = 0; px <= sw; px += 3) {
+        const py = sy + sh / 2 + Math.sin(px * freq + phase) * amp;
+        if (px === 0) ctx.moveTo(sx + px, py);
+        else ctx.lineTo(sx + px, py);
+      }
+      ctx.stroke();
+
+      // Blinking LED indicators
+      for (let i = 0; i < 4; i += 1) {
+        const on = ((Math.floor(elapsedTime * 3) + i) % 3) === 0;
+        ctx.fillStyle = on ? palette.primary : 'rgba(0, 240, 255, 0.2)';
+        ctx.fillRect(cx - 18 + i * 10, baseY - 40, 6, 4);
+      }
+
+      ctx.restore();
+    }
+
+    drawCapacitorTower(ctx, cx, floorY, height, palette, gain, elapsedTime, state, index) {
+      ctx.save();
+      const baseW = 54;
+
+      // Armored base unit
+      ctx.fillStyle = '#0e2235';
+      ctx.fillRect(cx - baseW / 2, floorY - 36, baseW, 36);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - baseW / 2, floorY - 36, baseW, 36);
+
+      // Central insulator shaft
+      ctx.fillStyle = '#122c44';
+      ctx.fillRect(cx - 9, floorY - height, 18, height - 36);
+
+      // Stacked glowing insulator coils
+      for (let y = floorY - 56; y >= floorY - height + 30; y -= 22) {
+        ctx.fillStyle = '#173a59';
+        ctx.fillRect(cx - 21, y, 42, 9);
+        ctx.fillStyle = palette.primary;
+        ctx.globalAlpha = 0.7;
+        ctx.fillRect(cx - 17, y + 3, 34, 3);
+        ctx.globalAlpha = 1;
+      }
+
+      // Top plasma emitter sphere
+      const orbY = floorY - height - 10;
+      const orbRadius = 15;
+      ctx.fillStyle = '#0b2238';
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, orbY, orbRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Core plasma glow
+      const orbGlow = ctx.createRadialGradient(cx, orbY, 2, cx, orbY, orbRadius * 2.2);
+      orbGlow.addColorStop(0, `rgba(${palette.glowRgb}, 0.85)`);
+      orbGlow.addColorStop(1, `rgba(${palette.glowRgb}, 0)`);
+      ctx.fillStyle = orbGlow;
+      ctx.beginPath();
+      ctx.arc(cx, orbY, orbRadius * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Procedural electrical arc between capacitor emitter and central rig pylon
+      if (state === GameState.PLAYING || state === GameState.MENU) {
+        const targetX = index === 0 ? WORLD.CENTER_X - 190 : WORLD.CENTER_X + 190;
+        const targetY = 340;
+        this.drawElectricalArc(ctx, cx, orbY, targetX, targetY, palette, gain, index);
+      }
+
+      ctx.restore();
+    }
+
+    drawElectricalArc(ctx, x1, y1, x2, y2, palette, gain, seedOffset) {
+      const segments = 9;
+      const jitter = 8 + (gain / 100) * 14;
+
+      ctx.save();
+      ctx.strokeStyle = palette.primary;
+      ctx.shadowColor = palette.primary;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.72;
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      for (let i = 1; i < segments; i += 1) {
+        const t = i / segments;
+        const px = lerp(x1, x2, t);
+        const py = lerp(y1, y2, t);
+        const wave = Math.sin(this.arcSeed * 3.1 + i * 2.7 + seedOffset * 4.2) * jitter;
+        const waveX = Math.cos(this.arcSeed * 2.4 + i * 1.9) * (jitter * 0.35);
+        ctx.lineTo(px + waveX, py + wave);
+      }
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawCentralPedestalAndPotentiometer(
+      ctx,
+      palette,
+      potential,
+      gain,
+      elapsedTime,
+      sessionTime,
+      state
+    ) {
+      const cx = WORLD.CENTER_X;
+      const cy = 330;
+      const radius = 148;
+
+      ctx.save();
+
+      // Stepped central armored pedestal anchored to chamber floor
+      ctx.fillStyle = '#0c1f32';
+      ctx.fillRect(cx - 210, WORLD.FLOOR_Y - 34, 420, 34);
+      ctx.fillStyle = '#112a42';
+      ctx.fillRect(cx - 160, WORLD.FLOOR_Y - 64, 320, 30);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - 210, WORLD.FLOOR_Y - 34, 420, 34);
+      ctx.strokeRect(cx - 160, WORLD.FLOOR_Y - 64, 320, 30);
+
+      // Twin vertical containment pylons holding the central Potentiometer Rig
+      const pylonOffsets = [-190, 190];
+      for (let i = 0; i < pylonOffsets.length; i += 1) {
+        const px = cx + pylonOffsets[i];
+        ctx.fillStyle = '#0e2438';
+        ctx.fillRect(px - 14, 210, 28, WORLD.FLOOR_Y - 244);
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 14, 210, 28, WORLD.FLOOR_Y - 244);
+
+        // Emitter node facing outer capacitors
+        ctx.fillStyle = palette.secondary;
+        ctx.beginPath();
+        ctx.arc(px, 340, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Support struts connecting pedestal to central dial housing
+      ctx.strokeStyle = '#194060';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(cx - 110, WORLD.FLOOR_Y - 64);
+      ctx.lineTo(cx - 72, cy + radius * 0.72);
+      ctx.moveTo(cx + 110, WORLD.FLOOR_Y - 64);
+      ctx.lineTo(cx + 72, cy + radius * 0.72);
+      ctx.stroke();
+
+      // Central Potentiometer Rig (Phase 1 core visualization preserved & integrated)
+      ctx.translate(cx, cy);
+
+      // Outer backing halo
+      const halo = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, radius + 48);
+      halo.addColorStop(0, `rgba(${palette.glowRgb}, 0.14)`);
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 48, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Outer segmented containment ring
+      const rotationAngle =
+        state === GameState.PLAYING
+          ? sessionTime * 0.4
+          : state === GameState.MENU
+          ? elapsedTime * 0.15
+          : 0;
+
+      ctx.save();
+      ctx.rotate(rotationAngle);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.34)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 18, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Potentiometer dial arc (-225 deg to +45 deg)
+      const startAngle = Math.PI * 0.75;
+      const endAngle = Math.PI * 2.25;
+      const totalSpan = endAngle - startAngle;
+
+      ctx.strokeStyle = 'rgba(125, 166, 190, 0.22)';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, startAngle, endAngle);
+      ctx.stroke();
+
+      // Active Potential Arc
+      const valueRatio = potential / 100;
+      const activeAngle = startAngle + totalSpan * valueRatio;
+
+      ctx.strokeStyle = palette.primary;
+      ctx.shadowColor = palette.primary;
+      ctx.shadowBlur = state === GameState.PLAYING ? 16 : 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, startAngle, activeAngle);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Calibrated tick marks
+      const tickCount = 20;
+      for (let i = 0; i <= tickCount; i += 1) {
+        const tickRatio = i / tickCount;
+        const angle = startAngle + totalSpan * tickRatio;
+        const isMajor = i % 5 === 0;
+        const innerR = radius - (isMajor ? 22 : 15);
+        const outerR = radius - 8;
+
+        ctx.strokeStyle =
+          tickRatio <= valueRatio ? palette.secondary : 'rgba(125, 166, 190, 0.38)';
+        ctx.lineWidth = isMajor ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(angle) * innerR, Math.sin(angle) * innerR);
+        ctx.lineTo(Math.cos(angle) * outerR, Math.sin(angle) * outerR);
+        ctx.stroke();
+      }
+
+      // Inner Isotope Core Ring responding to Gain (W/S or Up/Down)
+      const gainRadius = radius * (0.28 + (gain / 100) * 0.28);
+      const pulse = state === GameState.PLAYING ? Math.sin(elapsedTime * 4) * 2.5 : 0;
+
+      ctx.fillStyle =
+        state === GameState.GAME_OVER
+          ? 'rgba(255, 59, 92, 0.18)'
+          : 'rgba(57, 255, 136, 0.14)';
+      ctx.strokeStyle = palette.secondary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(16, gainRadius + pulse), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Potentiometer Needle
+      ctx.strokeStyle = '#e4f6ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(
+        Math.cos(activeAngle) * (radius - 6),
+        Math.sin(activeAngle) * (radius - 6)
+      );
+      ctx.stroke();
+
+      // Center Hub
+      ctx.fillStyle = '#071320';
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Value Readout
+      ctx.fillStyle = '#e4f6ff';
+      ctx.font = '700 22px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${potential.toFixed(1)}%`, 0, radius * 0.72);
+
+      ctx.fillStyle = '#7da6be';
+      ctx.font = '600 12px "Cascadia Code", Consolas, monospace';
+      ctx.fillText(`GAIN ${gain.toFixed(0)}%`, 0, radius * 0.92);
+
+      ctx.restore();
+    }
+
+    drawAnimatedLightingAndMotes(ctx, palette, state) {
+      // Volumetric overhead spotlight cones
+      const lampXs = [360, 740, 1100, 1460, 1840];
+      for (let i = 0; i < lampXs.length; i += 1) {
+        const lx = lampXs[i];
+        const coneGrad = ctx.createLinearGradient(lx, WORLD.CEILING_Y, lx, WORLD.FLOOR_Y);
+        coneGrad.addColorStop(0, `rgba(${palette.glowRgb}, ${palette.lightAlpha.toFixed(3)})`);
+        coneGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(lx - 26, WORLD.CEILING_Y + 6);
+        ctx.lineTo(lx + 26, WORLD.CEILING_Y + 6);
+        ctx.lineTo(lx + 145, WORLD.FLOOR_Y);
+        ctx.lineTo(lx - 145, WORLD.FLOOR_Y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Floating ambient dust / ionized motes
+      if (state !== GameState.GAME_OVER) {
+        for (let i = 0; i < this.motes.length; i += 1) {
+          const m = this.motes[i];
+          ctx.fillStyle = `rgba(${m.hue}, 0.55)`;
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
   }
 
   class IsotopePotentiometerApp {
@@ -68,6 +1010,9 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
+      // Phase 2 Calibration Chamber environment
+      this.chamber = new CalibrationChamber();
+
       // Keyboard state
       this.pressedKeys = new Set();
 
@@ -86,6 +1031,16 @@
       this.resizeCanvas();
       this.bindEvents();
       this.setState(GameState.MENU);
+      this.chamber.updateCamera(
+        0,
+        this.width,
+        this.height,
+        this.state,
+        this.potential,
+        this.gain,
+        this.elapsedTime,
+        true
+      );
       this.rafId = window.requestAnimationFrame(this.loop);
     }
 
@@ -152,6 +1107,19 @@
       if (this.elements.canvasSizeReadout) {
         this.elements.canvasSizeReadout.textContent = `${cssWidth} × ${cssHeight}`;
       }
+
+      if (this.chamber) {
+        this.chamber.updateCamera(
+          0,
+          this.width,
+          this.height,
+          this.state,
+          this.potential,
+          this.gain,
+          this.elapsedTime,
+          true
+        );
+      }
     }
 
     /**
@@ -191,6 +1159,9 @@
       if (stateDot) {
         stateDot.dataset.state = this.state;
       }
+      if (this.container) {
+        this.container.dataset.state = this.state;
+      }
 
       if (menuScreen) {
         menuScreen.hidden = this.state !== GameState.MENU;
@@ -226,7 +1197,6 @@
         return;
       }
 
-      // Global state transitions via keyboard
       if (code === 'KeyP' || code === 'Escape') {
         if (this.state === GameState.PLAYING) {
           this.setState(GameState.PAUSED);
@@ -287,55 +1257,64 @@
     }
 
     /**
-     * Update active game simulation and keyboard control inputs.
+     * Update active game simulation, keyboard controls, and Calibration Chamber camera.
      */
     update(dt) {
       this.elapsedTime += dt;
 
-      if (this.state !== GameState.PLAYING) {
-        return;
+      if (this.state === GameState.PLAYING) {
+        this.sessionTime += dt;
+        this.sweepOffset = (this.sweepOffset + dt * 55) % this.height;
+
+        const adjustRate = 48;
+        const left = this.isAnyKeyPressed(['ArrowLeft', 'KeyA']);
+        const right = this.isAnyKeyPressed(['ArrowRight', 'KeyD']);
+        const up = this.isAnyKeyPressed(['ArrowUp', 'KeyW']);
+        const down = this.isAnyKeyPressed(['ArrowDown', 'KeyS']);
+
+        let horizontalDelta = 0;
+        if (left) horizontalDelta -= 1;
+        if (right) horizontalDelta += 1;
+
+        let verticalDelta = 0;
+        if (up) verticalDelta += 1;
+        if (down) verticalDelta -= 1;
+
+        if (horizontalDelta !== 0) {
+          this.potential = clamp(this.potential + horizontalDelta * adjustRate * dt, 0, 100);
+        }
+
+        if (verticalDelta !== 0) {
+          this.gain = clamp(this.gain + verticalDelta * adjustRate * dt, 0, 100);
+        }
+
+        this.updateTelemetryReadout();
+
+        if (this.elements.activeInputReadout) {
+          const activeLabels = [];
+          if (left) activeLabels.push('LEFT');
+          if (right) activeLabels.push('RIGHT');
+          if (up) activeLabels.push('UP');
+          if (down) activeLabels.push('DOWN');
+          this.elements.activeInputReadout.textContent =
+            activeLabels.length > 0 ? activeLabels.join(' + ') : 'READY';
+        }
       }
 
-      this.sessionTime += dt;
-      this.sweepOffset = (this.sweepOffset + dt * 55) % this.height;
-
-      const adjustRate = 48; // units per second
-      const left = this.isAnyKeyPressed(['ArrowLeft', 'KeyA']);
-      const right = this.isAnyKeyPressed(['ArrowRight', 'KeyD']);
-      const up = this.isAnyKeyPressed(['ArrowUp', 'KeyW']);
-      const down = this.isAnyKeyPressed(['ArrowDown', 'KeyS']);
-
-      let horizontalDelta = 0;
-      if (left) horizontalDelta -= 1;
-      if (right) horizontalDelta += 1;
-
-      let verticalDelta = 0;
-      if (up) verticalDelta += 1;
-      if (down) verticalDelta -= 1;
-
-      if (horizontalDelta !== 0) {
-        this.potential = clamp(this.potential + horizontalDelta * adjustRate * dt, 0, 100);
-      }
-
-      if (verticalDelta !== 0) {
-        this.gain = clamp(this.gain + verticalDelta * adjustRate * dt, 0, 100);
-      }
-
-      this.updateTelemetryReadout();
-
-      if (this.elements.activeInputReadout) {
-        const activeLabels = [];
-        if (left) activeLabels.push('LEFT');
-        if (right) activeLabels.push('RIGHT');
-        if (up) activeLabels.push('UP');
-        if (down) activeLabels.push('DOWN');
-        this.elements.activeInputReadout.textContent =
-          activeLabels.length > 0 ? activeLabels.join(' + ') : 'READY';
-      }
+      this.chamber.update(dt, this.state, this.potential, this.gain, this.elapsedTime);
+      this.chamber.updateCamera(
+        dt,
+        this.width,
+        this.height,
+        this.state,
+        this.potential,
+        this.gain,
+        this.elapsedTime
+      );
     }
 
     /**
-     * Render futuristic sci-fi HUD backdrop and Isotope Potentiometer gauge on canvas.
+     * Render Calibration Chamber environment and screen-space telemetry HUD.
      */
     render() {
       const ctx = this.ctx;
@@ -344,43 +1323,22 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      this.drawBackgroundGrid(ctx, w, h);
-      this.drawScanLine(ctx, w, h);
-      this.drawPotentiometerCore(ctx, w, h);
+      this.chamber.render(
+        ctx,
+        w,
+        h,
+        this.state,
+        this.potential,
+        this.gain,
+        this.elapsedTime,
+        this.sessionTime
+      );
+
+      this.drawScanLine(ctx, w);
       this.drawCanvasTelemetry(ctx, w, h);
     }
 
-    drawBackgroundGrid(ctx, w, h) {
-      const spacing = Math.max(28, Math.min(48, Math.round(Math.min(w, h) * 0.08)));
-
-      ctx.save();
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.065)';
-      ctx.lineWidth = 1;
-
-      ctx.beginPath();
-      for (let x = spacing; x < w; x += spacing) {
-        ctx.moveTo(x + 0.5, 0);
-        ctx.lineTo(x + 0.5, h);
-      }
-      for (let y = spacing; y < h; y += spacing) {
-        ctx.moveTo(0, y + 0.5);
-        ctx.lineTo(w, y + 0.5);
-      }
-      ctx.stroke();
-
-      // Subtle center crosshairs
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.12)';
-      ctx.setLineDash([4, 6]);
-      ctx.beginPath();
-      ctx.moveTo(w / 2, 16);
-      ctx.lineTo(w / 2, h - 16);
-      ctx.moveTo(16, h / 2);
-      ctx.lineTo(w - 16, h / 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    drawScanLine(ctx, w, h) {
+    drawScanLine(ctx, w) {
       if (this.state !== GameState.PLAYING) {
         return;
       }
@@ -396,155 +1354,24 @@
       ctx.restore();
     }
 
-    drawPotentiometerCore(ctx, w, h) {
-      const cx = w / 2;
-      const cy = h / 2;
-      const minDim = Math.min(w, h);
-      const radius = Math.max(64, Math.min(185, minDim * 0.34));
-
-      const accentColor =
-        this.state === GameState.GAME_OVER
-          ? '#ff3b5c'
-          : this.state === GameState.PAUSED
-          ? '#ffb020'
-          : '#00f0ff';
-
-      const secondaryColor =
-        this.state === GameState.GAME_OVER
-          ? 'rgba(255, 59, 92, 0.35)'
-          : '#39ff88';
-
-      ctx.save();
-      ctx.translate(cx, cy);
-
-      // Outer segmented containment ring
-      const rotationAngle =
-        this.state === GameState.PLAYING
-          ? this.sessionTime * 0.4
-          : this.state === GameState.MENU
-          ? this.elapsedTime * 0.15
-          : 0;
-
-      ctx.save();
-      ctx.rotate(rotationAngle);
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.25)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([14, 10]);
-      ctx.beginPath();
-      ctx.arc(0, 0, radius + 16, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Potentiometer dial arc (-225 deg to +45 deg, i.e. 0.75*PI to 2.25*PI)
-      const startAngle = Math.PI * 0.75;
-      const endAngle = Math.PI * 2.25;
-      const totalSpan = endAngle - startAngle;
-
-      // Track background arc
-      ctx.strokeStyle = 'rgba(125, 166, 190, 0.2)';
-      ctx.lineWidth = Math.max(8, radius * 0.1);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, startAngle, endAngle);
-      ctx.stroke();
-
-      // Active Potential Arc
-      const valueRatio = this.potential / 100;
-      const activeAngle = startAngle + totalSpan * valueRatio;
-
-      ctx.strokeStyle = accentColor;
-      ctx.shadowColor = accentColor;
-      ctx.shadowBlur = this.state === GameState.PLAYING ? 14 : 6;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, startAngle, activeAngle);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-
-      // Tick marks around potentiometer dial
-      const tickCount = 20;
-      for (let i = 0; i <= tickCount; i += 1) {
-        const tickRatio = i / tickCount;
-        const angle = startAngle + totalSpan * tickRatio;
-        const isMajor = i % 5 === 0;
-        const innerR = radius - (isMajor ? 22 : 15);
-        const outerR = radius - 8;
-
-        ctx.strokeStyle =
-          tickRatio <= valueRatio ? secondaryColor : 'rgba(125, 166, 190, 0.35)';
-        ctx.lineWidth = isMajor ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(angle) * innerR, Math.sin(angle) * innerR);
-        ctx.lineTo(Math.cos(angle) * outerR, Math.sin(angle) * outerR);
-        ctx.stroke();
-      }
-
-      // Inner Isotope Core Ring responding to Gain (W/S or Up/Down)
-      const gainRadius = radius * (0.28 + (this.gain / 100) * 0.28);
-      const pulse =
-        this.state === GameState.PLAYING ? Math.sin(this.elapsedTime * 4) * 2.5 : 0;
-
-      ctx.fillStyle =
-        this.state === GameState.GAME_OVER
-          ? 'rgba(255, 59, 92, 0.16)'
-          : 'rgba(57, 255, 136, 0.12)';
-      ctx.strokeStyle = secondaryColor;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.max(16, gainRadius + pulse), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Potentiometer Needle
-      ctx.strokeStyle = '#e4f6ff';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(
-        Math.cos(activeAngle) * (radius - 6),
-        Math.sin(activeAngle) * (radius - 6)
-      );
-      ctx.stroke();
-
-      // Center Hub
-      ctx.fillStyle = '#071320';
-      ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.max(10, radius * 0.11), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Dial Value Readout at bottom of gauge
-      ctx.fillStyle = '#e4f6ff';
-      ctx.font = `700 ${Math.max(14, Math.round(radius * 0.16))}px "Cascadia Code", Consolas, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${this.potential.toFixed(1)}%`, 0, radius * 0.72);
-
-      ctx.fillStyle = '#7da6be';
-      ctx.font = `600 ${Math.max(10, Math.round(radius * 0.085))}px "Cascadia Code", Consolas, monospace`;
-      ctx.fillText(`GAIN ${this.gain.toFixed(0)}%`, 0, radius * 0.92);
-
-      ctx.restore();
-    }
-
     drawCanvasTelemetry(ctx, w, h) {
       ctx.save();
-      ctx.fillStyle = 'rgba(125, 166, 190, 0.85)';
+      ctx.fillStyle = 'rgba(125, 166, 190, 0.9)';
       ctx.font = '12px "Cascadia Code", Consolas, monospace';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`SYS // G1553`, 22, 20);
-      ctx.fillText(`MODE // ${this.state}`, 22, 38);
+      ctx.fillText('SYS // G1553 CALIBRATION CHAMBER', 36, 22);
+      ctx.fillText(`MODE // ${this.state}`, 36, 40);
 
       ctx.textAlign = 'right';
-      ctx.fillText(`UPTIME // ${this.sessionTime.toFixed(1)}s`, w - 22, 20);
+      ctx.fillText(`UPTIME // ${this.sessionTime.toFixed(1)}s`, w - 36, 22);
+      ctx.fillText(`CAM_X // ${Math.round(this.chamber.cameraX)}`, w - 36, 40);
 
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(0, 240, 255, 0.75)';
+        ctx.fillStyle = 'rgba(0, 240, 255, 0.8)';
         ctx.fillText(
-          'A/D or LEFT/RIGHT: POTENTIAL   |   W/S or UP/DOWN: GAIN   |   P/ESC: PAUSE',
+          'A/D or LEFT/RIGHT: POTENTIAL & PAN   |   W/S or UP/DOWN: GAIN   |   P/ESC: PAUSE',
           w / 2,
           h - 24
         );
