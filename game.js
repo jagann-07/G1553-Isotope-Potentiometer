@@ -11,6 +11,12 @@
     GAME_OVER: 'GAME_OVER',
   });
 
+  const MotorState = Object.freeze({
+    STOPPED: 'STOPPED',
+    RUNNING: 'RUNNING',
+    OVERLOAD: 'OVERLOAD',
+  });
+
   const PREVENT_DEFAULT_KEYS = new Set([
     'ArrowUp',
     'ArrowDown',
@@ -119,6 +125,155 @@
       if (ratio > 1 && ratio < 1.35) ratio = 1;
       else if (ratio >= 1.35) ratio = 0;
       this.setTargetPosition(ratio);
+    }
+  }
+
+  /**
+   * Independent animated electric motor powered by the Half-Life Potentiometer.
+   */
+  class ElectricMotor {
+    constructor({ id, label, x, y, targetV, minV, maxV }) {
+      this.id = id;
+      this.label = label;
+      this.x = x;
+      this.y = y;
+      this.targetV = targetV;
+      this.minV = minV;
+      this.maxV = maxV;
+      this.reset();
+    }
+
+    reset() {
+      this.enabled = true;
+      this.suppliedV = 0;
+      this.state = MotorState.STOPPED;
+      this.angle = 0;
+      this.angularVelocity = 0;
+    }
+
+    toggle() {
+      this.enabled = !this.enabled;
+    }
+
+    update(dt, vout, gameState) {
+      if (gameState !== GameState.PLAYING) {
+        return;
+      }
+
+      this.suppliedV = this.enabled ? vout : 0;
+
+      if (!this.enabled || this.suppliedV < this.minV) {
+        this.state = MotorState.STOPPED;
+      } else if (this.suppliedV <= this.maxV) {
+        this.state = MotorState.RUNNING;
+      } else {
+        this.state = MotorState.OVERLOAD;
+      }
+
+      let targetVel = 0;
+      if (this.state === MotorState.RUNNING) {
+        targetVel = 4.5 + (this.suppliedV / this.targetV) * 6.5;
+      } else if (this.state === MotorState.OVERLOAD) {
+        targetVel = 18 + Math.sin(this.angle * 3.7) * 4;
+      }
+
+      const accel = 1 - Math.exp(-6 * dt);
+      this.angularVelocity = lerp(this.angularVelocity, targetVel, accel);
+      this.angle = (this.angle + this.angularVelocity * dt) % (Math.PI * 2);
+    }
+
+    render(ctx, elapsedTime) {
+      const cx = this.x;
+      const cy = this.y;
+
+      const statusColor =
+        this.state === MotorState.RUNNING
+          ? '#39ff88'
+          : this.state === MotorState.OVERLOAD
+          ? '#ff3b5c'
+          : '#7da6be';
+
+      ctx.save();
+
+      // Mounting base & cooling fins
+      ctx.fillStyle = '#0e2236';
+      ctx.fillRect(cx - 46, cy - 18, 92, 18);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.38)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - 46, cy - 18, 92, 18);
+
+      // Motor stator housing
+      ctx.fillStyle = '#122b44';
+      ctx.strokeStyle = statusColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 52, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Spinning rotor & blades
+      ctx.save();
+      ctx.translate(cx, cy - 52);
+      ctx.rotate(this.angle);
+      ctx.strokeStyle = '#e4f6ff';
+      ctx.lineWidth = 2.5;
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * 24, Math.sin(a) * 24);
+        ctx.stroke();
+      }
+      ctx.fillStyle = statusColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Overload warning pulse
+      if (this.state === MotorState.OVERLOAD) {
+        const pulse = 0.35 + Math.sin(elapsedTime * 14) * 0.35;
+        ctx.strokeStyle = `rgba(255, 59, 92, ${pulse.toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 52, 41, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Voltage meter bar & target display above motor
+      const meterW = 84;
+      const meterX = cx - meterW / 2;
+      const meterY = cy - 116;
+
+      ctx.fillStyle = 'rgba(4, 12, 22, 0.9)';
+      ctx.fillRect(meterX, meterY, meterW, 22);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(meterX, meterY, meterW, 22);
+
+      const fillRatio = clamp(this.suppliedV / 12.0, 0, 1);
+      ctx.fillStyle = statusColor;
+      ctx.fillRect(meterX + 3, meterY + 14, (meterW - 6) * fillRatio, 5);
+
+      ctx.fillStyle = '#e4f6ff';
+      ctx.font = '700 9px "Cascadia Code", Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `${this.id} ${this.suppliedV.toFixed(1)}V / ${this.targetV.toFixed(1)}V`,
+        cx,
+        meterY + 10
+      );
+
+      // Status badge
+      ctx.fillStyle = statusColor;
+      ctx.font = '700 9px "Cascadia Code", Consolas, monospace';
+      ctx.fillText(
+        `${this.state}${this.enabled ? '' : ' (OFF)'}`,
+        cx,
+        cy - 124
+      );
+
+      ctx.restore();
     }
   }
 
@@ -464,7 +619,7 @@
       };
     }
 
-    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null, potentiometer = null) {
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null, potentiometer = null, motors = []) {
       const palette = this.getStatePalette(state, elapsedTime);
 
       ctx.save();
@@ -488,6 +643,11 @@
         state,
         potentiometer
       );
+      if (motors && motors.length > 0) {
+        for (let i = 0; i < motors.length; i += 1) {
+          motors[i].render(ctx, elapsedTime);
+        }
+      }
       if (player && state !== GameState.MENU) {
         player.render(ctx, palette);
       }
@@ -1358,10 +1518,30 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Calibration Chamber, Phase 3 Player, Phase 4 Potentiometer
+      // Phase 2 Calibration Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Twin Motors
       this.chamber = new CalibrationChamber();
       this.player = new Player();
       this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
+      this.motors = [
+        new ElectricMotor({
+          id: 'M1',
+          label: 'INTAKE',
+          x: 615,
+          y: WORLD.FLOOR_Y,
+          targetV: 4.5,
+          minV: 3.5,
+          maxV: 6.5,
+        }),
+        new ElectricMotor({
+          id: 'M2',
+          label: 'EXHAUST',
+          x: 1585,
+          y: WORLD.FLOOR_Y,
+          targetV: 8.0,
+          minV: 7.0,
+          maxV: 10.0,
+        }),
+      ];
 
       // Keyboard state
       this.pressedKeys = new Set();
@@ -1505,6 +1685,9 @@
       this.sessionTime = 0;
       this.player.reset();
       this.potentiometer.reset();
+      for (let i = 0; i < this.motors.length; i += 1) {
+        this.motors[i].reset();
+      }
       this.setState(GameState.PLAYING);
       this.canvas.focus?.();
     }
@@ -1581,6 +1764,17 @@
             this.startGame();
             return;
           }
+        }
+      }
+
+      if (this.state === GameState.PLAYING && !event.repeat) {
+        if (code === 'Digit1') {
+          this.motors[0].toggle();
+          return;
+        }
+        if (code === 'Digit2') {
+          this.motors[1].toggle();
+          return;
         }
       }
 
@@ -1717,6 +1911,11 @@
         this.potentiometer.update(dt);
         this.potential = this.potentiometer.wiperPos * 100;
 
+        const vout = this.potentiometer.getVout();
+        for (let i = 0; i < this.motors.length; i += 1) {
+          this.motors[i].update(dt, vout, this.state);
+        }
+
         if (verticalDelta !== 0) {
           this.gain = clamp(this.gain + verticalDelta * adjustRate * dt, 0, 100);
         }
@@ -1767,7 +1966,8 @@
         this.elapsedTime,
         this.sessionTime,
         this.player,
-        this.potentiometer
+        this.potentiometer,
+        this.motors
       );
 
       this.drawScanLine(ctx, w);
