@@ -278,6 +278,123 @@
   }
 
   /**
+   * Level 1 Calibration Mission: guided objectives, interactive checkpoints,
+   * score calculation, and completion celebration animation.
+   */
+  class Level1Mission {
+    constructor() {
+      this.reset();
+    }
+
+    reset() {
+      this.level = 1;
+      this.completed = false;
+      this.score = 0;
+      this.completionAnimTime = 0;
+      this.m1HoldTime = 0;
+      this.m2HoldTime = 0;
+      this.checkpoints = [
+        { id: 'cp1', label: 'Calibrate M1 (4.0V - 5.0V)', done: false, x: 615, y: WORLD.FLOOR_Y },
+        { id: 'cp2', label: 'Calibrate M2 (7.5V - 8.5V)', done: false, x: 1585, y: WORLD.FLOOR_Y },
+        { id: 'cp3', label: 'Reach Stabilization Pad (Platform B)', done: false, x: 1760, y: 455 },
+      ];
+    }
+
+    update(dt, player, potentiometer, motors, sessionTime) {
+      if (this.completed) {
+        this.completionAnimTime += dt;
+        return false;
+      }
+
+      const vout = potentiometer.getVout();
+
+      // Checkpoint 1: M1 running within 4.0V - 5.0V
+      if (!this.checkpoints[0].done) {
+        if (motors[0].state === MotorState.RUNNING && vout >= 4.0 && vout <= 5.0) {
+          this.m1HoldTime += dt;
+          if (this.m1HoldTime >= 1.0) {
+            this.checkpoints[0].done = true;
+          }
+        } else {
+          this.m1HoldTime = Math.max(0, this.m1HoldTime - dt * 0.5);
+        }
+      }
+
+      // Checkpoint 2: M2 running within 7.5V - 8.5V
+      if (this.checkpoints[0].done && !this.checkpoints[1].done) {
+        if (motors[1].state === MotorState.RUNNING && vout >= 7.5 && vout <= 8.5) {
+          this.m2HoldTime += dt;
+          if (this.m2HoldTime >= 1.0) {
+            this.checkpoints[1].done = true;
+          }
+        } else {
+          this.m2HoldTime = Math.max(0, this.m2HoldTime - dt * 0.5);
+        }
+      }
+
+      // Checkpoint 3: Player reaches Stabilization Pad on Platform B
+      if (this.checkpoints[0].done && this.checkpoints[1].done && !this.checkpoints[2].done) {
+        const px = player.x + player.width / 2;
+        const py = player.y + player.height;
+        if (Math.abs(px - this.checkpoints[2].x) < 42 && Math.abs(py - this.checkpoints[2].y) < 28) {
+          this.checkpoints[2].done = true;
+          this.completed = true;
+          const timeBonus = Math.max(0, Math.round(600 - sessionTime * 10));
+          this.score = 1000 + timeBonus;
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    getActiveObjectiveText() {
+      if (this.completed) return 'LEVEL 1 CALIBRATION COMPLETE';
+      for (let i = 0; i < this.checkpoints.length; i += 1) {
+        if (!this.checkpoints[i].done) {
+          return `OBJ ${i + 1}/3: ${this.checkpoints[i].label}`;
+        }
+      }
+      return 'CALIBRATION COMPLETE';
+    }
+
+    renderWorld(ctx, elapsedTime) {
+      // Interactive Stabilization Pad on Platform B
+      const pad = this.checkpoints[2];
+      const padActive = this.checkpoints[0].done && this.checkpoints[1].done;
+      const color = pad.done ? '#39ff88' : padActive ? '#00f0ff' : 'rgba(125, 166, 190, 0.35)';
+
+      ctx.save();
+      ctx.fillStyle = pad.done ? 'rgba(57, 255, 136, 0.28)' : 'rgba(0, 240, 255, 0.14)';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.fillRect(pad.x - 36, pad.y - 8, 72, 8);
+      ctx.strokeRect(pad.x - 36, pad.y - 8, 72, 8);
+
+      if (padActive && !pad.done) {
+        const beamH = 64 + Math.sin(elapsedTime * 4) * 8;
+        const grad = ctx.createLinearGradient(pad.x, pad.y - beamH, pad.x, pad.y - 8);
+        grad.addColorStop(0, 'rgba(0, 240, 255, 0)');
+        grad.addColorStop(1, 'rgba(0, 240, 255, 0.32)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(pad.x - 28, pad.y - beamH, 56, beamH - 8);
+      }
+
+      // Level completion shockwave animation
+      if (this.completed) {
+        const r = (this.completionAnimTime * 260) % 420;
+        const alpha = Math.max(0, 1 - r / 420);
+        ctx.strokeStyle = `rgba(57, 255, 136, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(WORLD.CENTER_X, 330, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
    * Controllable 2D sci-fi operative with physics, collisions, and procedural animations.
    */
   class Player {
@@ -619,7 +736,7 @@
       };
     }
 
-    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null, potentiometer = null, motors = []) {
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null, potentiometer = null, motors = [], mission = null) {
       const palette = this.getStatePalette(state, elapsedTime);
 
       ctx.save();
@@ -643,6 +760,9 @@
         state,
         potentiometer
       );
+      if (mission && state !== GameState.MENU) {
+        mission.renderWorld(ctx, elapsedTime);
+      }
       if (motors && motors.length > 0) {
         for (let i = 0; i < motors.length; i += 1) {
           motors[i].render(ctx, elapsedTime);
@@ -1499,6 +1619,10 @@
         pauseMenuButton: document.getElementById('pauseMenuButton'),
         restartButton: document.getElementById('restartButton'),
         gameOverMenuButton: document.getElementById('gameOverMenuButton'),
+        levelCompleteScreen: document.getElementById('levelCompleteScreen'),
+        levelScoreReadout: document.getElementById('levelScoreReadout'),
+        nextLevelButton: document.getElementById('nextLevelButton'),
+        levelRestartButton: document.getElementById('levelRestartButton'),
       };
 
       // Viewport metrics (CSS pixels)
@@ -1518,10 +1642,11 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Calibration Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Twin Motors
+      // Phase 2 Chamber, Phase 3 Player, Phase 4 Potentiometer, Phase 5 Motors, Phase 6 Mission
       this.chamber = new CalibrationChamber();
       this.player = new Player();
       this.potentiometer = new HalfLifePotentiometer(12.0, 10000);
+      this.mission = new Level1Mission();
       this.motors = [
         new ElectricMotor({
           id: 'M1',
@@ -1628,6 +1753,16 @@
           this.setState(GameState.MENU);
         });
       }
+      if (this.elements.levelRestartButton) {
+        this.elements.levelRestartButton.addEventListener('click', () => this.startGame());
+      }
+      if (this.elements.nextLevelButton) {
+        this.elements.nextLevelButton.addEventListener('click', () => {
+          const nextLvl = this.mission.level + 1;
+          this.startGame();
+          this.mission.level = nextLvl;
+        });
+      }
     }
 
     /**
@@ -1685,6 +1820,7 @@
       this.sessionTime = 0;
       this.player.reset();
       this.potentiometer.reset();
+      this.mission.reset();
       for (let i = 0; i < this.motors.length; i += 1) {
         this.motors[i].reset();
       }
@@ -1720,6 +1856,10 @@
       }
       if (gameOverScreen) {
         gameOverScreen.hidden = this.state !== GameState.GAME_OVER;
+      }
+      if (this.elements.levelCompleteScreen) {
+        this.elements.levelCompleteScreen.hidden =
+          !(this.state === GameState.PLAYING && this.mission.completed);
       }
 
       if (activeInputReadout && this.state !== GameState.PLAYING) {
@@ -1916,6 +2056,21 @@
           this.motors[i].update(dt, vout, this.state);
         }
 
+        const justCompleted = this.mission.update(
+          dt,
+          this.player,
+          this.potentiometer,
+          this.motors,
+          this.sessionTime
+        );
+        if (justCompleted) {
+          if (this.elements.levelScoreReadout) {
+            this.elements.levelScoreReadout.textContent =
+              `SCORE: ${this.mission.score} // TIME: ${this.sessionTime.toFixed(1)}s`;
+          }
+          this.syncUI();
+        }
+
         if (verticalDelta !== 0) {
           this.gain = clamp(this.gain + verticalDelta * adjustRate * dt, 0, 100);
         }
@@ -1967,7 +2122,8 @@
         this.sessionTime,
         this.player,
         this.potentiometer,
-        this.motors
+        this.motors,
+        this.mission
       );
 
       this.drawScanLine(ctx, w);
@@ -2005,9 +2161,12 @@
 
       if (this.state === GameState.PLAYING) {
         ctx.textAlign = 'center';
+        ctx.fillStyle = '#39ff88';
+        ctx.fillText(this.mission.getActiveObjectiveText(), w / 2, 22);
+
         ctx.fillStyle = 'rgba(0, 240, 255, 0.8)';
         ctx.fillText(
-          'A/D or LEFT/RIGHT: POTENTIAL & PAN   |   W/S or UP/DOWN: GAIN   |   P/ESC: PAUSE',
+          'A/D: MOVE | W/SPACE: JUMP | DRAG/Q/E: WIPER | 1/2: MOTORS | P/ESC: PAUSE',
           w / 2,
           h - 24
         );
