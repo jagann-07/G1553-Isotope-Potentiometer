@@ -25,7 +25,16 @@
     FLOOR_Y: 600,
     CEILING_Y: 62,
     CENTER_X: 1100,
+    LEFT_WALL_X: 110,
+    RIGHT_WALL_X: 2090,
   });
+
+  const CHAMBER_PLATFORMS = Object.freeze([
+    { x: 270, y: 455, w: 340, h: 18 },
+    { x: 1590, y: 455, w: 340, h: 18 },
+    { x: 890, y: 566, w: 420, h: 34 },
+    { x: 940, y: 536, w: 320, h: 30 },
+  ]);
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -33,6 +42,216 @@
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
+  }
+
+  /**
+   * Controllable 2D sci-fi operative with physics, collisions, and procedural animations.
+   */
+  class Player {
+    constructor() {
+      this.width = 28;
+      this.height = 52;
+      this.reset();
+    }
+
+    reset() {
+      this.x = WORLD.CENTER_X - this.width / 2;
+      this.y = 536 - this.height; // Start on central calibration pedestal
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = 1;
+      this.grounded = true;
+      this.animTime = 0;
+      this.animState = 'idle';
+    }
+
+    update(dt, input) {
+      const accel = this.grounded ? 2200 : 1450;
+      const maxSpeed = 340;
+      const friction = this.grounded ? 1900 : 350;
+      const gravity = 1650;
+      const jumpVelocity = -640;
+      const maxFallSpeed = 980;
+
+      // Horizontal acceleration & friction
+      let moveDir = 0;
+      if (input.left) moveDir -= 1;
+      if (input.right) moveDir += 1;
+
+      if (moveDir !== 0) {
+        this.facing = moveDir;
+        this.vx = clamp(this.vx + moveDir * accel * dt, -maxSpeed, maxSpeed);
+      } else {
+        if (Math.abs(this.vx) <= friction * dt) {
+          this.vx = 0;
+        } else {
+          this.vx -= Math.sign(this.vx) * friction * dt;
+        }
+      }
+
+      // Jump impulse when grounded
+      if (input.jump && this.grounded) {
+        this.vy = jumpVelocity;
+        this.grounded = false;
+      }
+
+      // Gravity
+      this.vy = Math.min(this.vy + gravity * dt, maxFallSpeed);
+
+      // Integrate horizontal position & resolve wall collisions
+      this.x += this.vx * dt;
+      if (this.x < WORLD.LEFT_WALL_X) {
+        this.x = WORLD.LEFT_WALL_X;
+        this.vx = 0;
+      } else if (this.x + this.width > WORLD.RIGHT_WALL_X) {
+        this.x = WORLD.RIGHT_WALL_X - this.width;
+        this.vx = 0;
+      }
+
+      // Integrate vertical position & resolve ground/platform collisions
+      const prevBottom = this.y + this.height;
+      this.y += this.vy * dt;
+      const nextBottom = this.y + this.height;
+      this.grounded = false;
+
+      // One-way top-surface platform collision when falling
+      if (this.vy >= 0) {
+        for (let i = 0; i < CHAMBER_PLATFORMS.length; i += 1) {
+          const p = CHAMBER_PLATFORMS[i];
+          const overlapsX = this.x + this.width > p.x + 2 && this.x < p.x + p.w - 2;
+          if (overlapsX && prevBottom <= p.y + 4 && nextBottom >= p.y) {
+            this.y = p.y - this.height;
+            this.vy = 0;
+            this.grounded = true;
+            break;
+          }
+        }
+      }
+
+      // Main chamber floor collision
+      if (this.y + this.height >= WORLD.FLOOR_Y) {
+        this.y = WORLD.FLOOR_Y - this.height;
+        this.vy = 0;
+        this.grounded = true;
+      }
+
+      // Animation state
+      this.animTime += dt;
+      if (!this.grounded) {
+        this.animState = this.vy < 0 ? 'jump' : 'fall';
+      } else if (Math.abs(this.vx) > 20) {
+        this.animState = 'run';
+      } else {
+        this.animState = 'idle';
+      }
+    }
+
+    render(ctx, palette) {
+      const cx = this.x + this.width / 2;
+      const bottomY = this.y + this.height;
+
+      const runCycle = this.animState === 'run' ? Math.sin(this.animTime * 14) : 0;
+      const idleBob = this.animState === 'idle' ? Math.sin(this.animTime * 3.2) * 1.4 : 0;
+
+      ctx.save();
+      ctx.translate(cx, bottomY);
+      ctx.scale(this.facing, 1);
+
+      // Ground contact shadow
+      if (this.grounded) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 14, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Legs
+      const leftLegAngle =
+        this.animState === 'run'
+          ? runCycle * 0.55
+          : this.animState === 'jump'
+          ? -0.35
+          : this.animState === 'fall'
+          ? 0.22
+          : 0;
+      const rightLegAngle =
+        this.animState === 'run'
+          ? -runCycle * 0.55
+          : this.animState === 'jump'
+          ? 0.25
+          : this.animState === 'fall'
+          ? -0.18
+          : 0;
+
+      this.drawLimb(ctx, -4, -18 + idleBob, 6, 18, leftLegAngle, '#14334d', palette.primary);
+      this.drawLimb(ctx, 4, -18 + idleBob, 6, 18, rightLegAngle, '#1b4466', palette.primary);
+
+      // Jetpack / Exo-pack on back
+      ctx.fillStyle = '#0f273d';
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(-12, -39 + idleBob, 6, 18);
+      ctx.strokeRect(-12, -39 + idleBob, 6, 18);
+
+      // Jetpack thruster glow when jumping
+      if (this.animState === 'jump') {
+        ctx.fillStyle = palette.secondary;
+        ctx.beginPath();
+        ctx.moveTo(-11, -21);
+        ctx.lineTo(-7, -21);
+        ctx.lineTo(-9, -11 - Math.sin(this.animTime * 40) * 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Torso armor
+      ctx.fillStyle = '#183c5a';
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-8, -40 + idleBob, 16, 22);
+      ctx.strokeRect(-8, -40 + idleBob, 16, 22);
+
+      // Chest isotope core
+      ctx.fillStyle = palette.secondary;
+      ctx.beginPath();
+      ctx.arc(2, -31 + idleBob, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Helmet & glowing visor
+      ctx.fillStyle = '#1b4568';
+      ctx.strokeStyle = palette.primary;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-8, -53 + idleBob, 16, 13, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = palette.primary;
+      ctx.fillRect(1, -49 + idleBob, 7, 4);
+
+      // Front arm
+      const armAngle =
+        this.animState === 'run'
+          ? -runCycle * 0.45
+          : this.animState === 'jump'
+          ? -0.6
+          : 0.08;
+      this.drawLimb(ctx, 2, -37 + idleBob, 5, 15, armAngle, '#1f4e73', palette.primary);
+
+      ctx.restore();
+    }
+
+    drawLimb(ctx, x, y, w, h, angle, fill, stroke) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.1;
+      ctx.fillRect(-w / 2, 0, w, h);
+      ctx.strokeRect(-w / 2, 0, w, h);
+      ctx.restore();
+    }
   }
 
   /**
@@ -102,7 +321,7 @@
       }
     }
 
-    updateCamera(dt, viewWidth, viewHeight, state, potential, gain, elapsedTime, instant = false) {
+    updateCamera(dt, viewWidth, viewHeight, state, potential, gain, elapsedTime, playerX = WORLD.CENTER_X, instant = false) {
       const scale = clamp(viewHeight / WORLD.HEIGHT, 0.42, 1.85);
       this.viewScale = scale;
 
@@ -113,22 +332,19 @@
         this.targetCameraX = (WORLD.WIDTH - visibleWorldW) * 0.5;
       } else {
         const maxCamX = WORLD.WIDTH - visibleWorldW;
-        const centerCamX = (WORLD.WIDTH - visibleWorldW) * 0.5;
 
         if (state === GameState.MENU) {
           const idleRatio = 0.5 + Math.sin(elapsedTime * 0.28) * 0.28;
           this.targetCameraX = clamp(idleRatio * maxCamX, 0, maxCamX);
         } else {
-          // Potential (0..100) smoothly pans across the Calibration Chamber bays
-          const panNormalized = (potential - 50) / 50;
-          const panRange = Math.min(maxCamX * 0.5, 420);
-          this.targetCameraX = clamp(centerCamX + panNormalized * panRange, 0, maxCamX);
+          // Smoothly center camera on player horizontally
+          this.targetCameraX = clamp(playerX - visibleWorldW * 0.5, 0, maxCamX);
         }
       }
 
       // Subtle vertical framing shift driven by gain during active play
       const baseCamY = (WORLD.HEIGHT - visibleWorldH) * 0.5;
-      const gainOffset = state === GameState.PLAYING ? ((50 - gain) / 50) * 14 : 0;
+      const gainOffset = state === GameState.PLAYING ? ((50 - gain) / 50) * 10 : 0;
       this.targetCameraY = baseCamY + gainOffset;
 
       if (instant) {
@@ -170,7 +386,7 @@
       };
     }
 
-    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime) {
+    render(ctx, viewWidth, viewHeight, state, potential, gain, elapsedTime, sessionTime, player = null) {
       const palette = this.getStatePalette(state, elapsedTime);
 
       ctx.save();
@@ -193,6 +409,9 @@
         sessionTime,
         state
       );
+      if (player && state !== GameState.MENU) {
+        player.render(ctx, palette);
+      }
       this.drawAnimatedLightingAndMotes(ctx, palette, state);
 
       ctx.restore();
@@ -1010,8 +1229,9 @@
       this.gain = 50; // 0..100
       this.sweepOffset = 0;
 
-      // Phase 2 Calibration Chamber environment
+      // Phase 2 Calibration Chamber & Phase 3 Player
       this.chamber = new CalibrationChamber();
+      this.player = new Player();
 
       // Keyboard state
       this.pressedKeys = new Set();
@@ -1039,6 +1259,7 @@
         this.potential,
         this.gain,
         this.elapsedTime,
+        this.player.x + this.player.width / 2,
         true
       );
       this.rafId = window.requestAnimationFrame(this.loop);
@@ -1117,6 +1338,7 @@
           this.potential,
           this.gain,
           this.elapsedTime,
+          this.player.x + this.player.width / 2,
           true
         );
       }
@@ -1139,6 +1361,7 @@
       this.potential = 50;
       this.gain = 50;
       this.sessionTime = 0;
+      this.player.reset();
       this.setState(GameState.PLAYING);
       this.canvas.focus?.();
     }
@@ -1271,6 +1494,9 @@
         const right = this.isAnyKeyPressed(['ArrowRight', 'KeyD']);
         const up = this.isAnyKeyPressed(['ArrowUp', 'KeyW']);
         const down = this.isAnyKeyPressed(['ArrowDown', 'KeyS']);
+        const jump = this.isAnyKeyPressed(['ArrowUp', 'KeyW', 'Space']);
+
+        this.player.update(dt, { left, right, jump });
 
         let horizontalDelta = 0;
         if (left) horizontalDelta -= 1;
@@ -1294,7 +1520,7 @@
           const activeLabels = [];
           if (left) activeLabels.push('LEFT');
           if (right) activeLabels.push('RIGHT');
-          if (up) activeLabels.push('UP');
+          if (jump) activeLabels.push('JUMP');
           if (down) activeLabels.push('DOWN');
           this.elements.activeInputReadout.textContent =
             activeLabels.length > 0 ? activeLabels.join(' + ') : 'READY';
@@ -1309,7 +1535,8 @@
         this.state,
         this.potential,
         this.gain,
-        this.elapsedTime
+        this.elapsedTime,
+        this.player.x + this.player.width / 2
       );
     }
 
@@ -1331,7 +1558,8 @@
         this.potential,
         this.gain,
         this.elapsedTime,
-        this.sessionTime
+        this.sessionTime,
+        this.player
       );
 
       this.drawScanLine(ctx, w);
